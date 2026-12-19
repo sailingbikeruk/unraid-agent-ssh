@@ -15,6 +15,9 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="6.12.0" icon="key" support="https://github.com/sailingbikeruk/unraid-agent-ssh/issues">
 
 <CHANGES>
+### 2026.12.19a
+- WebGUI: fix Actions column overflow in Managed Agent Identities table, wrap SSH test command cleanly, auto-select Custom preset on manual capability edits, and include `-o IdentitiesOnly=yes` in SSH test command hint.
+
 ### 2026.12.19
 - Initial v1 release of unraid-agent-ssh.
 - Isolated secondary sshd (default port 2222) leaving native Unraid SSH (port 22) untouched.

@@ -19,6 +19,7 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
 .assh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .assh-field label { display: block; font-weight: 600; margin-bottom: 4px; }
 .assh-field input[type="text"], .assh-field input[type="number"], .assh-field select, .assh-field textarea { width: 100%; box-sizing: border-box; }
+.assh-table-wrap { width: 100%; overflow-x: auto; }
 .assh-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
 .assh-table th, .assh-table td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(128,128,128,0.2); vertical-align: top; }
 .assh-checks { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
@@ -27,7 +28,10 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
 .assh-msg-ok { background: rgba(30,126,52,0.16); border: 1px solid #1e7e34; }
 .assh-msg-err { background: rgba(192,57,43,0.16); border: 1px solid #c0392b; }
 .assh-mono { font-family: monospace; font-size: 12px; }
+.assh-cmd { font-family: monospace; font-size: 12px; word-break: break-word; overflow-wrap: anywhere; }
 .assh-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.assh-table .assh-actions { flex-wrap: nowrap; }
+.assh-table .assh-actions button { margin: 0; padding: 4px 10px; font-size: 11px; white-space: nowrap; }
 </style>
 
 <div class="assh-wrap">
@@ -90,20 +94,22 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
       <h3 style="margin:0;">Managed Agent Identities</h3>
       <button type="button" onclick="asshNewIdentity()">+ Add Identity</button>
     </div>
-    <table class="assh-table">
-      <thead>
-        <tr>
-          <th>Username</th>
-          <th>Status</th>
-          <th>Capabilities</th>
-          <th>SSH Test Command</th>
-          <th>Actions</th>
-        </tr>
-      </thead>
-      <tbody id="assh-identities-body">
-        <tr><td colspan="5">Loading...</td></tr>
-      </tbody>
-    </table>
+    <div class="assh-table-wrap">
+      <table class="assh-table">
+        <thead>
+          <tr>
+            <th>Username</th>
+            <th>Status</th>
+            <th>Capabilities</th>
+            <th>SSH Test Command</th>
+            <th>Actions</th>
+          </tr>
+        </thead>
+        <tbody id="assh-identities-body">
+          <tr><td colspan="5">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 
   <!-- Add / Edit Identity Form -->
@@ -180,21 +186,23 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
       <h3 style="margin:0;">Recent Audit Log</h3>
       <button type="button" onclick="asshLoadAudit()">Refresh</button>
     </div>
-    <table class="assh-table">
-      <thead>
-        <tr>
-          <th>Timestamp (UTC)</th>
-          <th>User</th>
-          <th>Client IP</th>
-          <th>Decision</th>
-          <th>Command</th>
-          <th>Exit / Reason</th>
-        </tr>
-      </thead>
-      <tbody id="assh-audit-body">
-        <tr><td colspan="6">Loading...</td></tr>
-      </tbody>
-    </table>
+    <div class="assh-table-wrap">
+      <table class="assh-table">
+        <thead>
+          <tr>
+            <th>Timestamp (UTC)</th>
+            <th>User</th>
+            <th>Client IP</th>
+            <th>Decision</th>
+            <th>Command</th>
+            <th>Exit / Reason</th>
+          </tr>
+        </thead>
+        <tbody id="assh-audit-body">
+          <tr><td colspan="6">Loading...</td></tr>
+        </tbody>
+      </table>
+    </div>
   </div>
 </div>
 
@@ -305,20 +313,26 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
       const statusBadge = id.enabled
         ? '<span class="assh-badge assh-badge-ok">Enabled</span>'
         : '<span class="assh-badge assh-badge-stop">Disabled</span>';
-      const sshCmd = 'ssh -p ' + port + ' ' + id.username + '@' + SERVER_HOST + ' capabilities';
+      const sshCmd = 'ssh -p ' + port + ' -i ~/.ssh/<key> -o IdentitiesOnly=yes ' + id.username + '@' + SERVER_HOST + ' capabilities';
       return '<tr>' +
         '<td><strong>' + esc(id.username) + '</strong><div style="font-size:12px;opacity:0.8;">' + esc(id.description || '') + '</div></td>' +
         '<td>' + statusBadge + '</td>' +
         '<td>' + esc(summarizeCaps(id)) + '</td>' +
-        '<td class="assh-mono">' + esc(sshCmd) + '</td>' +
-        '<td class="assh-actions">' +
+        '<td class="assh-cmd">' + esc(sshCmd) + '</td>' +
+        '<td><div class="assh-actions">' +
           '<button type="button" data-action="edit" data-username="' + esc(id.username) + '">Edit</button>' +
           '<button type="button" data-action="toggle" data-username="' + esc(id.username) + '" data-enabled="' + (!id.enabled ? '1' : '0') + '">' + (id.enabled ? 'Disable' : 'Enable') + '</button>' +
           '<button type="button" data-action="delete" data-username="' + esc(id.username) + '">Delete</button>' +
-        '</td>' +
+        '</div></td>' +
       '</tr>';
     }).join('');
   }
+
+  document.querySelectorAll('#assh-editor .assh-checks input[type="checkbox"]').forEach(cb => {
+    cb.addEventListener('change', function() {
+      document.getElementById('id-preset').value = 'custom';
+    });
+  });
 
   document.getElementById('assh-identities-body').addEventListener('click', function(ev) {
     const btn = ev.target.closest('button[data-action]');
