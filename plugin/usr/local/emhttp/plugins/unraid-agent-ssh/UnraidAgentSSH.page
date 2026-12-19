@@ -1,0 +1,560 @@
+Menu="NetworkServices"
+Title="Agent SSH"
+Icon="key"
+Tag="key"
+---
+<?php
+$csrfToken = htmlspecialchars((string)($var['csrf_token'] ?? ''), ENT_QUOTES, 'UTF-8');
+$serverHost = htmlspecialchars((string)($_SERVER['HTTP_HOST'] ?? 'unraid.local'), ENT_QUOTES, 'UTF-8');
+$serverHost = preg_replace('/:\d+$/', '', $serverHost);
+?>
+<style>
+.assh-wrap { max-width: 1120px; }
+.assh-card { border: 1px solid rgba(128,128,128,0.28); border-radius: 6px; padding: 16px; margin-bottom: 18px; }
+.assh-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
+.assh-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; }
+.assh-badge-ok { background: #1e7e34; color: #fff; }
+.assh-badge-stop { background: #6c757d; color: #fff; }
+.assh-badge-deny { background: #c0392b; color: #fff; }
+.assh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.assh-field label { display: block; font-weight: 600; margin-bottom: 4px; }
+.assh-field input[type="text"], .assh-field input[type="number"], .assh-field select, .assh-field textarea { width: 100%; box-sizing: border-box; }
+.assh-table { width: 100%; border-collapse: collapse; margin-top: 8px; }
+.assh-table th, .assh-table td { text-align: left; padding: 8px; border-bottom: 1px solid rgba(128,128,128,0.2); vertical-align: top; }
+.assh-checks { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 4px; }
+.assh-checks label { font-weight: normal; display: inline-flex; align-items: center; gap: 5px; }
+.assh-msg { padding: 10px 12px; border-radius: 4px; margin-bottom: 12px; display: none; }
+.assh-msg-ok { background: rgba(30,126,52,0.16); border: 1px solid #1e7e34; }
+.assh-msg-err { background: rgba(192,57,43,0.16); border: 1px solid #c0392b; }
+.assh-mono { font-family: monospace; font-size: 12px; }
+.assh-actions { display: flex; flex-wrap: wrap; gap: 6px; }
+</style>
+
+<div class="assh-wrap">
+  <div id="assh-banner" class="assh-msg"></div>
+
+  <!-- Service Status -->
+  <div class="assh-card">
+    <div class="assh-header">
+      <div>
+        <h3 style="margin:0;">Agent SSH Daemon (Secondary sshd)</h3>
+        <div id="assh-status-summary" style="margin-top:4px; opacity:0.85;">Loading status...</div>
+      </div>
+      <div class="assh-actions">
+        <button type="button" onclick="asshService('apply')">Apply &amp; Reload</button>
+        <button type="button" onclick="asshService('start')">Start</button>
+        <button type="button" onclick="asshService('stop')">Stop</button>
+        <button type="button" onclick="asshService('restart')">Restart</button>
+      </div>
+    </div>
+    <p style="margin:0; font-size:12px; opacity:0.8;">
+      Runs an isolated secondary OpenSSH daemon with key-only authentication and strict command allowlisting. Native Unraid SSH on port 22 is untouched.
+    </p>
+  </div>
+
+  <!-- Daemon Settings -->
+  <div class="assh-card">
+    <h3 style="margin-top:0;">Daemon Settings</h3>
+    <div class="assh-grid">
+      <div class="assh-field">
+        <label><input type="checkbox" id="set-enabled"> Enable Agent SSH Daemon</label>
+      </div>
+      <div class="assh-field">
+        <label for="set-port">Port (1024-65535, never 22)</label>
+        <input type="number" id="set-port" min="1024" max="65535" value="2222">
+      </div>
+      <div class="assh-field">
+        <label for="set-listen">Listen Address</label>
+        <input type="text" id="set-listen" value="0.0.0.0" placeholder="0.0.0.0 or specific IP">
+      </div>
+      <div class="assh-field">
+        <label for="set-maxlines">Max Log Lines (10-5000)</label>
+        <input type="number" id="set-maxlines" min="10" max="5000" value="500">
+      </div>
+      <div class="assh-field">
+        <label for="set-timeout">Command Timeout (seconds)</label>
+        <input type="number" id="set-timeout" min="5" max="300" value="30">
+      </div>
+      <div class="assh-field">
+        <label><input type="checkbox" id="set-syslog"> Mirror audit entries to Unraid syslog</label>
+      </div>
+    </div>
+    <div style="margin-top:12px;">
+      <button type="button" onclick="asshSaveSettings()">Save &amp; Apply Settings</button>
+    </div>
+  </div>
+
+  <!-- Identities List -->
+  <div class="assh-card">
+    <div class="assh-header">
+      <h3 style="margin:0;">Managed Agent Identities</h3>
+      <button type="button" onclick="asshNewIdentity()">+ Add Identity</button>
+    </div>
+    <table class="assh-table">
+      <thead>
+        <tr>
+          <th>Username</th>
+          <th>Status</th>
+          <th>Capabilities</th>
+          <th>SSH Test Command</th>
+          <th>Actions</th>
+        </tr>
+      </thead>
+      <tbody id="assh-identities-body">
+        <tr><td colspan="5">Loading...</td></tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- Add / Edit Identity Form -->
+  <div class="assh-card" id="assh-editor" style="display:none;">
+    <div class="assh-header">
+      <h3 id="assh-editor-title" style="margin:0;">Add Identity</h3>
+      <button type="button" onclick="asshCloseEditor()">Cancel</button>
+    </div>
+
+    <div class="assh-grid">
+      <div class="assh-field">
+        <label for="id-username">Username (must start with <code>agent-</code>)</label>
+        <input type="text" id="id-username" placeholder="agent-monitor">
+      </div>
+      <div class="assh-field">
+        <label for="id-description">Description</label>
+        <input type="text" id="id-description" placeholder="Read-only health check agent">
+      </div>
+      <div class="assh-field">
+        <label for="id-preset">Quick Capability Preset</label>
+        <select id="id-preset" onchange="asshApplyPresetUI()">
+          <option value="readonly-diagnostics">Read-Only Diagnostics</option>
+          <option value="docker-scoped">Docker Scoped</option>
+          <option value="diagnostics-and-docker">Diagnostics + Docker Scoped</option>
+          <option value="custom">Custom</option>
+        </select>
+      </div>
+      <div class="assh-field">
+        <label><input type="checkbox" id="id-enabled" checked> Enabled</label>
+      </div>
+    </div>
+
+    <div style="margin-top:14px;">
+      <strong>Diagnostics Capabilities</strong>
+      <div class="assh-checks">
+        <label><input type="checkbox" id="cap-diag-enabled"> Enable Diagnostics</label>
+        <label><input type="checkbox" id="cap-diag-array"> Array Status (filtered)</label>
+        <label><input type="checkbox" id="cap-diag-system"> System (uptime/uname/df/free/lsblk)</label>
+        <label><input type="checkbox" id="cap-diag-zfs"> ZFS (zpool status/list, zfs list)</label>
+        <label><input type="checkbox" id="cap-diag-smart"> SMART (smartctl)</label>
+        <label><input type="checkbox" id="cap-diag-syslog"> Syslog (read-only tail)</label>
+      </div>
+    </div>
+
+    <div style="margin-top:14px;">
+      <strong>Scoped Docker Capabilities</strong>
+      <div class="assh-checks">
+        <label><input type="checkbox" id="cap-docker-enabled"> Enable Scoped Docker</label>
+        <label><input type="checkbox" id="cap-docker-ps"> ps (filtered)</label>
+        <label><input type="checkbox" id="cap-docker-logs"> logs</label>
+        <label><input type="checkbox" id="cap-docker-inspect"> inspect (strips Config.Env)</label>
+        <label><input type="checkbox" id="cap-docker-restart"> restart</label>
+      </div>
+      <div class="assh-field" style="margin-top:8px;">
+        <label for="cap-docker-containers">Allowed Container Names (one per line or comma-separated)</label>
+        <textarea id="cap-docker-containers" rows="3" class="assh-mono" placeholder="plex&#10;sonarr"></textarea>
+        <div id="assh-detected-containers" style="font-size:12px; margin-top:4px; opacity:0.8;"></div>
+      </div>
+    </div>
+
+    <div class="assh-field" style="margin-top:14px;">
+      <label for="id-pubkeys">SSH Public Keys (one per line: ssh-ed25519 / ecdsa-* / ssh-rsa)</label>
+      <textarea id="id-pubkeys" rows="4" class="assh-mono" placeholder="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAA... agent@host"></textarea>
+    </div>
+
+    <div style="margin-top:14px;">
+      <button type="button" onclick="asshSaveIdentity()">Save &amp; Apply Identity</button>
+    </div>
+  </div>
+
+  <!-- Audit Log -->
+  <div class="assh-card">
+    <div class="assh-header">
+      <h3 style="margin:0;">Recent Audit Log</h3>
+      <button type="button" onclick="asshLoadAudit()">Refresh</button>
+    </div>
+    <table class="assh-table">
+      <thead>
+        <tr>
+          <th>Timestamp (UTC)</th>
+          <th>User</th>
+          <th>Client IP</th>
+          <th>Decision</th>
+          <th>Command</th>
+          <th>Exit / Reason</th>
+        </tr>
+      </thead>
+      <tbody id="assh-audit-body">
+        <tr><td colspan="6">Loading...</td></tr>
+      </tbody>
+    </table>
+  </div>
+</div>
+
+<script>
+(function() {
+  const API_URL = '/plugins/unraid-agent-ssh/api.php';
+  const CSRF_TOKEN = <?php echo json_encode($csrfToken); ?>;
+  const SERVER_HOST = <?php echo json_encode($serverHost); ?>;
+
+  let currentState = { settings: {}, identities: [], status: {} };
+  let editingUsername = null;
+
+  function esc(str) {
+    return String(str ?? '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
+  function showBanner(msg, isError) {
+    const el = document.getElementById('assh-banner');
+    el.textContent = msg;
+    el.className = 'assh-msg ' + (isError ? 'assh-msg-err' : 'assh-msg-ok');
+    el.style.display = 'block';
+  }
+
+  async function apiGet(action, params) {
+    const qs = new URLSearchParams(Object.assign({ action: action }, params || {}));
+    const res = await fetch(API_URL + '?' + qs.toString(), {
+      credentials: 'same-origin',
+      headers: { 'X-CSRF-Token': CSRF_TOKEN }
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Request failed');
+    }
+    return data.data;
+  }
+
+  async function apiPost(payload) {
+    payload.csrf_token = CSRF_TOKEN;
+    const res = await fetch(API_URL, {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': CSRF_TOKEN
+      },
+      body: JSON.stringify(payload)
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || 'Request failed');
+    }
+    return data.data;
+  }
+
+  function renderStatus(st) {
+    const badge = st && st.running
+      ? '<span class="assh-badge assh-badge-ok">RUNNING (PID ' + esc(st.pid) + ')</span>'
+      : '<span class="assh-badge assh-badge-stop">STOPPED</span>';
+    const port = st ? st.port : 2222;
+    const listen = st ? st.listen_address : '0.0.0.0';
+    const active = st && Array.isArray(st.active_users) ? st.active_users.length : 0;
+    const total = st ? (st.total_identities || 0) : 0;
+    const msg = st && st.message ? ' — ' + esc(st.message) : '';
+    document.getElementById('assh-status-summary').innerHTML =
+      badge + ' Listen: <span class="assh-mono">' + esc(listen) + ':' + esc(port) + '</span>' +
+      ' | Active identities: <strong>' + esc(active) + '/' + esc(total) + '</strong>' + msg;
+  }
+
+  function renderSettings(s) {
+    document.getElementById('set-enabled').checked = !!s.enabled;
+    document.getElementById('set-port').value = s.port || 2222;
+    document.getElementById('set-listen').value = s.listen_address || '0.0.0.0';
+    document.getElementById('set-maxlines').value = s.max_log_lines || 500;
+    document.getElementById('set-timeout').value = s.command_timeout_sec || 30;
+    document.getElementById('set-syslog').checked = !!s.syslog_audit;
+  }
+
+  function summarizeCaps(id) {
+    const parts = [];
+    const d = (id.capabilities && id.capabilities.diagnostics) || {};
+    if (d.enabled) {
+      const subs = ['array', 'system', 'zfs', 'smart', 'syslog'].filter(k => d[k]);
+      parts.push('Diagnostics (' + subs.join(', ') + ')');
+    }
+    const dk = (id.capabilities && id.capabilities.docker) || {};
+    if (dk.enabled) {
+      const acts = (dk.actions || []).join(',');
+      const cnt = (dk.allowed_containers || []).length;
+      parts.push('Docker [' + acts + '] (' + cnt + ' containers)');
+    }
+    return parts.length ? parts.join(' + ') : 'None (capabilities only)';
+  }
+
+  function renderIdentities() {
+    const tbody = document.getElementById('assh-identities-body');
+    const list = currentState.identities || [];
+    const port = (currentState.settings && currentState.settings.port) || 2222;
+    if (list.length === 0) {
+      tbody.innerHTML = '<tr><td colspan="5">No agent identities configured yet. Click "+ Add Identity" to create one.</td></tr>';
+      return;
+    }
+    tbody.innerHTML = list.map(id => {
+      const statusBadge = id.enabled
+        ? '<span class="assh-badge assh-badge-ok">Enabled</span>'
+        : '<span class="assh-badge assh-badge-stop">Disabled</span>';
+      const sshCmd = 'ssh -p ' + port + ' ' + id.username + '@' + SERVER_HOST + ' capabilities';
+      return '<tr>' +
+        '<td><strong>' + esc(id.username) + '</strong><div style="font-size:12px;opacity:0.8;">' + esc(id.description || '') + '</div></td>' +
+        '<td>' + statusBadge + '</td>' +
+        '<td>' + esc(summarizeCaps(id)) + '</td>' +
+        '<td class="assh-mono">' + esc(sshCmd) + '</td>' +
+        '<td class="assh-actions">' +
+          '<button type="button" data-action="edit" data-username="' + esc(id.username) + '">Edit</button>' +
+          '<button type="button" data-action="toggle" data-username="' + esc(id.username) + '" data-enabled="' + (!id.enabled ? '1' : '0') + '">' + (id.enabled ? 'Disable' : 'Enable') + '</button>' +
+          '<button type="button" data-action="delete" data-username="' + esc(id.username) + '">Delete</button>' +
+        '</td>' +
+      '</tr>';
+    }).join('');
+  }
+
+  document.getElementById('assh-identities-body').addEventListener('click', function(ev) {
+    const btn = ev.target.closest('button[data-action]');
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const username = btn.dataset.username;
+    if (!username) return;
+    if (action === 'edit') {
+      asshEditIdentity(username);
+    } else if (action === 'toggle') {
+      asshToggleIdentity(username, btn.dataset.enabled === '1');
+    } else if (action === 'delete') {
+      asshDeleteIdentity(username);
+    }
+  });
+
+  async function loadAll() {
+    try {
+      const data = await apiGet('get_config');
+      currentState = data;
+      renderStatus(data.status);
+      renderSettings(data.settings || {});
+      renderIdentities();
+    } catch (e) {
+      showBanner('Failed to load configuration: ' + e.message, true);
+    }
+  }
+
+  window.asshLoadAudit = async function() {
+    try {
+      const entries = await apiGet('audit', { tail: 100 });
+      const tbody = document.getElementById('assh-audit-body');
+      if (!entries || entries.length === 0) {
+        tbody.innerHTML = '<tr><td colspan="6">No audit entries recorded yet.</td></tr>';
+        return;
+      }
+      const newestFirst = entries.slice().reverse();
+      tbody.innerHTML = newestFirst.map(e => {
+        const badge = e.decision === 'allow'
+          ? '<span class="assh-badge assh-badge-ok">ALLOW</span>'
+          : '<span class="assh-badge assh-badge-deny">DENY</span>';
+        return '<tr>' +
+          '<td class="assh-mono">' + esc(e.timestamp) + '</td>' +
+          '<td class="assh-mono">' + esc(e.user) + '</td>' +
+          '<td class="assh-mono">' + esc(e.client_ip || '-') + '</td>' +
+          '<td>' + badge + '</td>' +
+          '<td class="assh-mono">' + esc(e.command || '(empty)') + '</td>' +
+          '<td>' + esc(e.exit_code) + (e.reason ? ' — ' + esc(e.reason) : '') + '</td>' +
+        '</tr>';
+      }).join('');
+    } catch (e) {
+      showBanner('Failed to load audit log: ' + e.message, true);
+    }
+  };
+
+  async function loadContainers() {
+    try {
+      const names = await apiGet('list_containers');
+      const el = document.getElementById('assh-detected-containers');
+      if (names && names.length) {
+        el.textContent = 'Detected Docker containers: ' + names.join(', ');
+      }
+    } catch (_) {}
+  }
+
+  window.asshSaveSettings = async function() {
+    try {
+      const payload = {
+        enabled: document.getElementById('set-enabled').checked,
+        port: parseInt(document.getElementById('set-port').value, 10),
+        listen_address: document.getElementById('set-listen').value.trim(),
+        max_log_lines: parseInt(document.getElementById('set-maxlines').value, 10),
+        command_timeout_sec: parseInt(document.getElementById('set-timeout').value, 10),
+        syslog_audit: document.getElementById('set-syslog').checked
+      };
+      const data = await apiPost({ action: 'save_settings', settings: payload });
+      renderStatus(data.status);
+      showBanner('Settings saved and applied.', false);
+      await loadAll();
+    } catch (e) {
+      showBanner('Error saving settings: ' + e.message, true);
+    }
+  };
+
+  window.asshService = async function(cmd) {
+    try {
+      const st = await apiPost({ action: 'service', command: cmd });
+      renderStatus(st);
+      showBanner('Service command "' + cmd + '" succeeded.', false);
+    } catch (e) {
+      showBanner('Service error: ' + e.message, true);
+    }
+  };
+
+  window.asshApplyPresetUI = function() {
+    const preset = document.getElementById('id-preset').value;
+    const diagOn = (preset === 'readonly-diagnostics' || preset === 'diagnostics-and-docker');
+    const dockerOn = (preset === 'docker-scoped' || preset === 'diagnostics-and-docker');
+    if (preset === 'custom') return;
+    document.getElementById('cap-diag-enabled').checked = diagOn;
+    document.getElementById('cap-diag-array').checked = diagOn;
+    document.getElementById('cap-diag-system').checked = diagOn;
+    document.getElementById('cap-diag-zfs').checked = diagOn;
+    document.getElementById('cap-diag-smart').checked = diagOn;
+    document.getElementById('cap-diag-syslog').checked = diagOn;
+
+    document.getElementById('cap-docker-enabled').checked = dockerOn;
+    document.getElementById('cap-docker-ps').checked = dockerOn;
+    document.getElementById('cap-docker-logs').checked = dockerOn;
+    document.getElementById('cap-docker-inspect').checked = dockerOn;
+    document.getElementById('cap-docker-restart').checked = dockerOn;
+  };
+
+  window.asshNewIdentity = function() {
+    editingUsername = null;
+    document.getElementById('assh-editor-title').textContent = 'Add Identity';
+    const userInput = document.getElementById('id-username');
+    userInput.value = 'agent-';
+    userInput.disabled = false;
+    document.getElementById('id-description').value = '';
+    document.getElementById('id-preset').value = 'readonly-diagnostics';
+    document.getElementById('id-enabled').checked = true;
+    document.getElementById('cap-docker-containers').value = '';
+    document.getElementById('id-pubkeys').value = '';
+    asshApplyPresetUI();
+    document.getElementById('assh-editor').style.display = 'block';
+    loadContainers();
+  };
+
+  window.asshEditIdentity = function(username) {
+    const id = (currentState.identities || []).find(x => x.username === username);
+    if (!id) return;
+    editingUsername = username;
+    document.getElementById('assh-editor-title').textContent = 'Edit Identity: ' + username;
+    const userInput = document.getElementById('id-username');
+    userInput.value = id.username;
+    userInput.disabled = true;
+    document.getElementById('id-description').value = id.description || '';
+    document.getElementById('id-preset').value = id.preset || 'custom';
+    document.getElementById('id-enabled').checked = !!id.enabled;
+
+    const d = (id.capabilities && id.capabilities.diagnostics) || {};
+    document.getElementById('cap-diag-enabled').checked = !!d.enabled;
+    document.getElementById('cap-diag-array').checked = !!d.array;
+    document.getElementById('cap-diag-system').checked = !!d.system;
+    document.getElementById('cap-diag-zfs').checked = !!d.zfs;
+    document.getElementById('cap-diag-smart').checked = !!d.smart;
+    document.getElementById('cap-diag-syslog').checked = !!d.syslog;
+
+    const dk = (id.capabilities && id.capabilities.docker) || {};
+    const acts = dk.actions || [];
+    document.getElementById('cap-docker-enabled').checked = !!dk.enabled;
+    document.getElementById('cap-docker-ps').checked = acts.includes('ps');
+    document.getElementById('cap-docker-logs').checked = acts.includes('logs');
+    document.getElementById('cap-docker-inspect').checked = acts.includes('inspect');
+    document.getElementById('cap-docker-restart').checked = acts.includes('restart');
+    document.getElementById('cap-docker-containers').value = (dk.allowed_containers || []).join('\n');
+    document.getElementById('id-pubkeys').value = (id.public_keys || []).join('\n');
+
+    document.getElementById('assh-editor').style.display = 'block';
+    loadContainers();
+  };
+
+  window.asshCloseEditor = function() {
+    document.getElementById('assh-editor').style.display = 'none';
+  };
+
+  window.asshSaveIdentity = async function() {
+    try {
+      const dockerActions = [];
+      if (document.getElementById('cap-docker-ps').checked) dockerActions.push('ps');
+      if (document.getElementById('cap-docker-logs').checked) dockerActions.push('logs');
+      if (document.getElementById('cap-docker-inspect').checked) dockerActions.push('inspect');
+      if (document.getElementById('cap-docker-restart').checked) dockerActions.push('restart');
+
+      const containers = document.getElementById('cap-docker-containers').value
+        .split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+      const pubkeys = document.getElementById('id-pubkeys').value
+        .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+
+      const identity = {
+        username: document.getElementById('id-username').value.trim(),
+        description: document.getElementById('id-description').value.trim(),
+        preset: document.getElementById('id-preset').value,
+        enabled: document.getElementById('id-enabled').checked,
+        public_keys: pubkeys,
+        capabilities: {
+          diagnostics: {
+            enabled: document.getElementById('cap-diag-enabled').checked,
+            array: document.getElementById('cap-diag-array').checked,
+            system: document.getElementById('cap-diag-system').checked,
+            zfs: document.getElementById('cap-diag-zfs').checked,
+            smart: document.getElementById('cap-diag-smart').checked,
+            syslog: document.getElementById('cap-diag-syslog').checked
+          },
+          docker: {
+            enabled: document.getElementById('cap-docker-enabled').checked,
+            allowed_containers: containers,
+            actions: dockerActions
+          }
+        }
+      };
+
+      await apiPost({ action: 'upsert_identity', identity });
+      asshCloseEditor();
+      showBanner('Identity "' + identity.username + '" saved and applied.', false);
+      await loadAll();
+    } catch (e) {
+      showBanner('Error saving identity: ' + e.message, true);
+    }
+  };
+
+  window.asshToggleIdentity = async function(username, enabled) {
+    try {
+      await apiPost({ action: 'toggle_identity', username, enabled });
+      showBanner('Identity "' + username + '" ' + (enabled ? 'enabled' : 'disabled') + '.', false);
+      await loadAll();
+    } catch (e) {
+      showBanner('Error toggling identity: ' + e.message, true);
+    }
+  };
+
+  window.asshDeleteIdentity = async function(username) {
+    if (!confirm('Delete agent identity "' + username + '"? This removes its Linux user and SSH access immediately.')) {
+      return;
+    }
+    try {
+      await apiPost({ action: 'delete_identity', username });
+      showBanner('Identity "' + username + '" deleted.', false);
+      await loadAll();
+    } catch (e) {
+      showBanner('Error deleting identity: ' + e.message, true);
+    }
+  };
+
+  loadAll();
+  asshLoadAudit();
+})();
+</script>

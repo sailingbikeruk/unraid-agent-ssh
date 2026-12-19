@@ -1,0 +1,8 @@
+dist/
+bin/
+*.txz
+*.sha256
+.DS_Store
+*.log
+coverage.out
+review.md

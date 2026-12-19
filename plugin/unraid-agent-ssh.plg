@@ -1,0 +1,66 @@
+<?xml version='1.0' standalone='yes'?>
+<!DOCTYPE PLUGIN [
+<!ENTITY name        "unraid-agent-ssh">
+<!ENTITY author      "sailingbikeruk">
+<!ENTITY version     "2026.12.19">
+<!ENTITY launch      "Settings/UnraidAgentSSH">
+<!ENTITY gitURL      "https://raw.githubusercontent.com/&author;/&name;/main">
+<!ENTITY pluginURL   "&gitURL;/plugin/&name;.plg">
+<!ENTITY txzURL      "https://github.com/&author;/&name;/releases/download/v&version;/&name;-&version;.txz">
+<!ENTITY txzSHA256   "REPLACE_WITH_RELEASE_SHA256">
+<!ENTITY plugin      "/boot/config/plugins/&name;">
+<!ENTITY emhttp      "/usr/local/emhttp/plugins/&name;">
+]>
+
+<PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="6.12.0" icon="key" support="https://github.com/sailingbikeruk/unraid-agent-ssh/issues">
+
+<CHANGES>
+### 2026.12.19
+- Initial v1 release of unraid-agent-ssh.
+- Isolated secondary sshd (default port 2222) leaving native Unraid SSH (port 22) untouched.
+- Root-enforced Go policy dispatcher with composable read-only diagnostics and container-allowlisted Docker capabilities.
+- Unraid WebGUI under Settings -> Network Services -> Agent SSH with live JSONL audit viewer.
+</CHANGES>
+
+<!-- Pre-install check: remove older cached .txz packages -->
+<FILE Run="/bin/bash">
+<INLINE>
+mkdir -p "&plugin;"
+find "&plugin;" -maxdepth 1 -type f -name "&name;-*.txz" ! -name "&name;-&version;.txz" -delete
+</INLINE>
+</FILE>
+
+<!-- Download and verify Slackware package -->
+<FILE Name="&plugin;/&name;-&version;.txz" Run="upgradepkg --install-new">
+<URL>&txzURL;</URL>
+<SHA256>&txzSHA256;</SHA256>
+</FILE>
+
+<!-- Post-install: reconcile runtime state and start secondary sshd if enabled identities exist -->
+<FILE Run="/bin/bash">
+<INLINE>
+chmod 0755 /usr/local/sbin/unraid-agent-ssh
+chmod 0755 "&emhttp;/event/started" "&emhttp;/event/stopping_svcs"
+/usr/local/sbin/unraid-agent-ssh apply || true
+echo ""
+echo "-----------------------------------------------------------"
+echo " &name; &version; has been installed."
+echo " Configure under Settings -> Network Services -> Agent SSH"
+echo "-----------------------------------------------------------"
+</INLINE>
+</FILE>
+
+<!-- Clean uninstall: leaves native Unraid SSH and flash config intact -->
+<FILE Run="/bin/bash" Method="remove">
+<INLINE>
+if [ -x /usr/local/sbin/unraid-agent-ssh ]; then
+  /usr/local/sbin/unraid-agent-ssh uninstall || true
+fi
+removepkg "&name;" >/dev/null 2>/dev/null || true
+rm -rf "&emhttp;"
+rm -f "&plugin;/&name;-*.txz"
+echo "&name; has been removed. Persistent config in &plugin; was preserved."
+</INLINE>
+</FILE>
+
+</PLUGIN>

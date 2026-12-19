@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Plugin>
+  <Name>Agent SSH (Non-Root Multi-Identity)</Name>
+  <Author>sailingbikeruk</Author>
+  <PluginURL>https://raw.githubusercontent.com/sailingbikeruk/unraid-agent-ssh/main/plugin/unraid-agent-ssh.plg</PluginURL>
+  <Overview>Persistent, least-privilege non-root SSH identities for AI agents and automation tools on Unraid.</Overview>
+  <Description>
+    Runs an isolated secondary OpenSSH daemon (default port 2222) alongside Unraid without modifying native port 22 SSH.
+    Each agent identity gets its own non-root UID, SSH public keys, composable read-only host diagnostics and container-allowlisted Docker capabilities, and full JSON audit logging.
+  </Description>
+  <Category>Tools:System Security:</Category>
+  <Icon>https://raw.githubusercontent.com/sailingbikeruk/unraid-agent-ssh/main/packaging/ca/icon.png</Icon>
+  <Project>https://github.com/sailingbikeruk/unraid-agent-ssh</Project>
+  <Support>https://github.com/sailingbikeruk/unraid-agent-ssh/issues</Support>
+  <MinVer>6.12.0</MinVer>
+</Plugin>

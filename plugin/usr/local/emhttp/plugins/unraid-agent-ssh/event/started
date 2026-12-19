@@ -1,0 +1,10 @@
+#!/bin/bash
+set -euo pipefail
+
+BIN="/usr/local/sbin/unraid-agent-ssh"
+if [ -x "$BIN" ]; then
+  if ! "$BIN" apply >/dev/null 2>&1; then
+    logger -t unraid-agent-ssh "failed to apply configuration on started event"
+  fi
+fi
+exit 0

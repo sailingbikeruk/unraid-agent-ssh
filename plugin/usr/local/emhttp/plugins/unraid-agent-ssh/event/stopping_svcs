@@ -1,0 +1,8 @@
+#!/bin/bash
+set -euo pipefail
+
+BIN="/usr/local/sbin/unraid-agent-ssh"
+if [ -x "$BIN" ]; then
+  "$BIN" stop >/dev/null 2>&1 || true
+fi
+exit 0

@@ -1,0 +1,84 @@
+name: CI & Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  test-and-build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: "1.23"
+
+      - name: Go vet
+        run: go vet ./...
+
+      - name: Go test
+        run: go test -race -v ./...
+
+      - name: PHP syntax lint
+        run: |
+          php -l plugin/usr/local/emhttp/plugins/unraid-agent-ssh/api.php
+
+      - name: Validate XML manifests
+        run: |
+          xmllint --noout ca_profile.xml packaging/ca/unraid-agent-ssh.xml plugin/unraid-agent-ssh.plg
+
+      - name: Build static linux/amd64 binary
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            VERSION="$(date -u +%Y.%m.%d)-${GITHUB_SHA::7}"
+          fi
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build \
+            -trimpath \
+            -ldflags "-s -w -X main.Version=${VERSION}" \
+            -o dist/unraid-agent-ssh-linux-amd64 \
+            ./cmd/unraid-agent-ssh
+
+      - name: Build Slackware .txz package and stamp release .plg
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then
+            VERSION="$(date -u +%Y.%m.%d)"
+          fi
+          chmod +x packaging/build-txz.sh
+          ./packaging/build-txz.sh "$VERSION" dist/unraid-agent-ssh-linux-amd64 --stamp-plg
+          if grep -q "REPLACE_WITH_RELEASE_SHA256" dist/unraid-agent-ssh.plg; then
+            echo "error: stamped .plg still contains SHA256 placeholder" >&2
+            exit 1
+          fi
+          xmllint --noout dist/unraid-agent-ssh.plg
+
+      - name: Run Docker SSH integration tests
+        run: |
+          docker build -f test/docker/Dockerfile -t unraid-agent-ssh-test .
+          docker run --rm unraid-agent-ssh-test
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: unraid-agent-ssh-dist
+          path: dist/
+
+      - name: Publish GitHub Release on tag
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+        with:
+          files: |
+            dist/unraid-agent-ssh-*.txz
+            dist/unraid-agent-ssh-*.txz.sha256
+            dist/unraid-agent-ssh.plg
+            dist/unraid-agent-ssh-linux-amd64

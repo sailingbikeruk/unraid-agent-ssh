@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Maintainer>
+  <Icon>https://avatars.githubusercontent.com/sailingbikeruk</Icon>
+  <Profile>
+    Developer of unraid-agent-ssh — least-privilege, multi-identity non-root SSH for AI agents and automation on Unraid.
+  </Profile>
+  <WebPage>https://github.com/sailingbikeruk/unraid-agent-ssh</WebPage>
+</Maintainer>
