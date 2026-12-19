@@ -33,6 +33,9 @@ jobs:
 
       - name: Validate XML manifests
         run: |
+          if ! command -v xmllint >/dev/null 2>&1; then
+            sudo apt-get update && sudo apt-get install -y --no-install-recommends libxml2-utils
+          fi
           xmllint --noout ca_profile.xml packaging/ca/unraid-agent-ssh.xml plugin/unraid-agent-ssh.plg
 
       - name: Build static linux/amd64 binary
