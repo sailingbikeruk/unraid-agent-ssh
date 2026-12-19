@@ -11,6 +11,6 @@
   <Category>Tools:System Security:</Category>
   <Icon>https://raw.githubusercontent.com/sailingbikeruk/unraid-agent-ssh/main/packaging/ca/icon.png</Icon>
   <Project>https://github.com/sailingbikeruk/unraid-agent-ssh</Project>
-  <Support>https://github.com/sailingbikeruk/unraid-agent-ssh/issues</Support>
+  <Support>https://forums.unraid.net/topic/201664-plugin-agent-ssh-persistent-multi-identity-non-root-ssh-for-ai-agents-automation/</Support>
   <MinVer>6.12.0</MinVer>
 </Plugin>
