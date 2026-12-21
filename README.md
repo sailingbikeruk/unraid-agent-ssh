@@ -13,7 +13,7 @@ Unraid's built-in SSH is `root`-only and its root filesystem lives in RAM (wiped
 - **Persistent across reboots:** Identities, public keys, settings, and SSH host keys persist on `/boot/config/plugins/unraid-agent-ssh/` (host keys are staged to RAM at `0600` and verified via `ssh-keygen -y` to work cleanly with Unraid's FAT32 `/boot` flash drive; note that because `/boot` is FAT32, physical or `root` access to the flash drive can read persisted host keys, though non-root agents have no arbitrary file read).
 - **Composable capabilities (v1):**
   - **Read-only host diagnostics:** `array-status` (filtered `var.ini`/`disks.ini` health fields—never leaks registration keys or passwords), `uptime`, `uname`, `df`, `free`, `lsblk`, `zpool status|list`, `zfs list`, `smartctl` (validated block devices only), and `syslog` (clamped line count).
-  - **Scoped Docker control:** `docker ps` (filtered in Go to allowlisted containers only), `docker logs`, `docker inspect` (strips `Config.Env` so container secrets/API keys are never exposed), and `docker restart` strictly restricted to an explicit per-identity container allowlist.
+  - **Scoped Docker control:** `docker ps` (filtered in Go to allowlisted containers only), `docker logs`, `docker inspect` (returns a fixed list of status, port and mount fields; environment, arguments, labels and health checks are left out because they can hold secrets/API keys), and `docker restart` strictly restricted to an explicit per-identity container allowlist.
   - **Built-in self-discovery:** `capabilities [--json]` / `help` tells an AI agent exactly what it is allowed to run.
 
 ## Repository Layout

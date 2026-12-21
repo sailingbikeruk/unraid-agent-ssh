@@ -15,10 +15,18 @@ func TestStripDockerInspectSecrets(t *testing.T) {
 	raw := []byte(`[
   {
     "Name": "/plex",
-    "State": {"Running": true},
+    "Args": ["--token", "arg-secret"],
+    "State": {
+      "Running": true,
+      "Health": {"Status": "healthy", "Log": [{"Output": "health-log-secret"}]}
+    },
     "Config": {
       "Image": "plexinc/pms",
-      "Env": ["PLEX_CLAIM=secret-claim-token", "DB_PASSWORD=supersecret"]
+      "Env": ["PLEX_CLAIM=secret-claim-token", "DB_PASSWORD=supersecret"],
+      "Cmd": ["--token", "cmd-secret"],
+      "Entrypoint": ["/start", "entrypoint-secret"],
+      "Labels": {"traefik.auth": "label-secret"},
+      "Healthcheck": {"Test": ["CMD", "curl", "healthcheck-secret"]}
     }
   }
 ]`)
@@ -27,10 +35,11 @@ func TestStripDockerInspectSecrets(t *testing.T) {
 		t.Fatalf("StripDockerInspectSecrets failed: %v", err)
 	}
 	s := string(out)
-	if !strings.Contains(s, "plexinc/pms") || !strings.Contains(s, `"Running": true`) {
+	if !strings.Contains(s, "plexinc/pms") || !strings.Contains(s, `"Running": true`) || !strings.Contains(s, `"Status": "healthy"`) {
 		t.Fatalf("expected non-secret inspect fields to be preserved, got:\n%s", s)
 	}
-	for _, secret := range []string{"PLEX_CLAIM", "secret-claim-token", "DB_PASSWORD", "supersecret", `"Env"`} {
+	for _, secret := range []string{"PLEX_CLAIM", "secret-claim-token", "DB_PASSWORD", "supersecret", `"Env"`,
+		"arg-secret", "health-log-secret", "cmd-secret", "entrypoint-secret", "label-secret", "healthcheck-secret"} {
 		if strings.Contains(s, secret) {
 			t.Errorf("secret/Env field %q leaked in docker inspect output:\n%s", secret, s)
 		}
