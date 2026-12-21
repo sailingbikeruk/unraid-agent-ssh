@@ -3,6 +3,7 @@
   <Name>Agent SSH (Non-Root Multi-Identity)</Name>
   <Author>sailingbikeruk</Author>
   <PluginURL>https://raw.githubusercontent.com/sailingbikeruk/unraid-agent-ssh/main/plugin/unraid-agent-ssh.plg</PluginURL>
+  <PluginAuthor>sailingbikeruk</PluginAuthor>
   <Overview>Persistent, least-privilege non-root SSH identities for AI agents and automation tools on Unraid.</Overview>
   <Description>
     Runs an isolated secondary OpenSSH daemon (default port 2222) alongside Unraid without modifying native port 22 SSH.
