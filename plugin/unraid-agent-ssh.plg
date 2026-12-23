@@ -15,6 +15,11 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="6.12.0" icon="key" support="https://forums.unraid.net/topic/201664-plugin-agent-ssh-persistent-multi-identity-non-root-ssh-for-ai-agents-automation/">
 
 <CHANGES>
+### 2026.12.23
+- Security: restrict `docker inspect` output to an explicit allowlist of known-safe status, port, mount, and resource fields (drops Env, Args, Cmd, Entrypoint, Labels, Healthcheck, and health-check logs).
+- Audit log: truncate oversized command and reason fields (256-byte UTF-8-safe cap) so large refused commands cannot rapidly rotate older audit entries.
+- Packaging: fix uninstall `.txz` glob quoting so cached packages are removed from flash on plugin removal, and add missing `PluginAuthor` to CA XML.
+
 ### 2026.12.19a
 - WebGUI: fix Actions column overflow in Managed Agent Identities table, wrap SSH test command cleanly, auto-select Custom preset on manual capability edits, and include `-o IdentitiesOnly=yes` in SSH test command hint.
 
