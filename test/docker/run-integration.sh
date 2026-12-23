@@ -40,7 +40,7 @@ if [ "$1" = "logs" ]; then
   exit 0
 fi
 if [ "$1" = "inspect" ]; then
-  echo '[{"Name":"/plex","State":{"Running":true},"Config":{"Image":"plexinc/pms","Env":["PLEX_TOKEN=SUPER-SECRET-TOKEN","DB_PASS=secret123"]}}]'
+  echo '[{"Name":"/plex","Args":["--token","ARG-SECRET"],"State":{"Running":true,"Health":{"Status":"healthy","Log":[{"Output":"HEALTH-SECRET"}]}},"Config":{"Image":"plexinc/pms","Env":["PLEX_TOKEN=SUPER-SECRET-TOKEN","DB_PASS=secret123"],"Labels":{"auth":"LABEL-SECRET"}}}]'
   exit 0
 fi
 if [ "$1" = "restart" ]; then
@@ -124,10 +124,13 @@ fi
 
 OUT_INSPECT="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker inspect plex")"
 echo "$OUT_INSPECT" | grep -q '"Image": "plexinc/pms"'
-if echo "$OUT_INSPECT" | grep -q "SUPER-SECRET-TOKEN"; then
-  echo "FAIL: Config.Env secret leaked in docker inspect!" >&2
-  exit 1
-fi
+echo "$OUT_INSPECT" | grep -q '"Status": "healthy"'
+for SECRET in SUPER-SECRET-TOKEN ARG-SECRET HEALTH-SECRET LABEL-SECRET; do
+  if echo "$OUT_INSPECT" | grep -q "$SECRET"; then
+    echo "FAIL: secret $SECRET leaked in docker inspect!" >&2
+    exit 1
+  fi
+done
 
 OUT_RESTART="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker restart plex")"
 echo "$OUT_RESTART" | grep -q "restarted plex"
@@ -156,9 +159,15 @@ EOF
 ssh $SSH_OPTS -i "$KEY_DIR/diag_key" agent-diag@127.0.0.1 "uptime" >/dev/null
 
 echo "=== Test 5: Audit log verification ==="
+HUGE_CMD="badcmd $(printf 'X%.0s' {1..4096})"
+if ssh $SSH_OPTS -i "$KEY_DIR/diag_key" agent-diag@127.0.0.1 "$HUGE_CMD" >/dev/null 2>&1; then
+  echo "FAIL: oversized refused command should be denied!" >&2
+  exit 1
+fi
 AUDIT="$(/usr/local/sbin/unraid-agent-ssh audit --tail 20 --json)"
 echo "$AUDIT" | grep -q '"decision": "allow"'
 echo "$AUDIT" | grep -q '"decision": "deny"'
+echo "$AUDIT" | grep -q '\[truncated '
 
 echo "=== Test 6: Clean uninstall ==="
 /usr/local/sbin/unraid-agent-ssh uninstall

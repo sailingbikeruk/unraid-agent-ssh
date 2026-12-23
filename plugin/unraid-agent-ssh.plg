@@ -61,7 +61,7 @@ if [ -x /usr/local/sbin/unraid-agent-ssh ]; then
 fi
 removepkg "&name;" >/dev/null 2>/dev/null || true
 rm -rf "&emhttp;"
-rm -f "&plugin;/&name;-*.txz"
+rm -f "&plugin;/&name;-"*.txz
 echo "&name; has been removed. Persistent config in &plugin; was preserved."
 </INLINE>
 </FILE>

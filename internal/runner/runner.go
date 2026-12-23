@@ -338,7 +338,7 @@ func (r *Runner) writeCapabilities(id config.Identity, asJSON bool) error {
 	}
 	dk := id.Capabilities.Docker
 	if dk.Enabled {
-		fmt.Fprintf(r.Stdout, "  - docker actions: %s (inspect strips Config.Env)\n", strings.Join(dk.Actions, ", "))
+		fmt.Fprintf(r.Stdout, "  - docker actions: %s (inspect returns safe fields only)\n", strings.Join(dk.Actions, ", "))
 		if len(dk.AllowedContainers) == 0 {
 			fmt.Fprintln(r.Stdout, "  - allowed containers: (none)")
 		} else {
