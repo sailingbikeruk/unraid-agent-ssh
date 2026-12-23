@@ -102,7 +102,7 @@ Each managed identity has:
      - Container names validated strictly (`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`) and checked against `allowed_containers`.
      - `docker ps` — filtered strictly to `allowed_containers` (never leaks unrelated containers).
      - `docker logs [--tail N] [--since <dur>] [--timestamps] <container>` — allowlisted container only, rejects `-f`/`--follow`, clamps `--tail`.
-     - `docker inspect <container>` — allowlisted container only; strips `Config.Env` so container secrets/tokens/API keys are never leaked to agents.
+     - `docker inspect <container>` — allowlisted container only; returns a fixed list of safe fields (`inspectFields`) so container secrets/tokens/API keys are never leaked to agents.
      - `docker restart <container>` — allowlisted container only, requires `restart` in `actions`.
   3. **Built-in introspection (always allowed for enabled identities):**
      - `capabilities` / `help` (optional `--json`) — prints the calling identity's allowed commands, flags, and container allowlist so AI agents can self-discover their scope.
@@ -148,5 +148,5 @@ All design decisions are locked for v1 scaffolding:
 2. **Packaging choice:** **Option A — Native Unraid Plugin** (`.plg` + Slackware `.txz` + Unraid WebGUI).
 3. **Plugin name & target OS:** **`unraid-agent-ssh`**, targeting **Unraid 7.x+** (6.12+ compatible where straightforward).
 4. **Core engine & dispatcher:** Single static **Go** binary (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`) built reproducibly via GitHub Actions with SHA256 verification in `.plg`. Thin PHP WebGUI delegates validation and system operations to Go via `proc_open`.
-5. **Command interface & output handling:** Familiar CLI commands (`zpool status`, `smartctl -H /dev/sda`, `docker logs --tail 100 <container>`, etc.) with strict flag/argument allowlists + built-in `capabilities` / `help` introspection. `array-status` filters Unraid `var.ini`/`disks.ini` to safe health fields; `docker inspect` strips `Config.Env` to prevent container secret leakage.
+5. **Command interface & output handling:** Familiar CLI commands (`zpool status`, `smartctl -H /dev/sda`, `docker logs --tail 100 <container>`, etc.) with strict flag/argument allowlists + built-in `capabilities` / `help` introspection. `array-status` filters Unraid `var.ini`/`disks.ini` to safe health fields; `docker inspect` returns a fixed list of safe fields to prevent container secret leakage.
 6. **Testing setup:** Live Unraid server for `.plg` installs, WebGUI, and SSH verification, backed by Go unit tests and a local Docker/Linux `sshd` integration harness.

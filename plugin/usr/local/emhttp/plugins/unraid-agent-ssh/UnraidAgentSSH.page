@@ -160,7 +160,7 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
         <label><input type="checkbox" id="cap-docker-enabled"> Enable Scoped Docker</label>
         <label><input type="checkbox" id="cap-docker-ps"> ps (filtered)</label>
         <label><input type="checkbox" id="cap-docker-logs"> logs</label>
-        <label><input type="checkbox" id="cap-docker-inspect"> inspect (strips Config.Env)</label>
+        <label><input type="checkbox" id="cap-docker-inspect"> inspect (safe fields only)</label>
         <label><input type="checkbox" id="cap-docker-restart"> restart</label>
       </div>
       <div class="assh-field" style="margin-top:8px;">

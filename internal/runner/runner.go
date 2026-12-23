@@ -131,7 +131,7 @@ func (r *Runner) runDockerInspect(ctx context.Context, plan *policy.Plan) (int, 
 		return 1, err
 	}
 
-	// Fail closed: strip Config.Env so container secrets/API keys are never exposed.
+	// Fail closed: return known-safe fields only, so container secrets/API keys are never exposed.
 	sanitized, err := StripDockerInspectSecrets(outBuf.Bytes())
 	if err != nil {
 		return 1, fmt.Errorf("failed to sanitize docker inspect output: %w", err)
@@ -142,17 +142,79 @@ func (r *Runner) runDockerInspect(ctx context.Context, plan *policy.Plan) (int, 
 	return 0, nil
 }
 
-// StripDockerInspectSecrets removes Config.Env from docker inspect JSON output
-// so environment secrets (passwords, tokens, API keys) are never leaked to agents.
+// inspectFields lists the docker inspect fields an agent may see. A nil value keeps
+// the field as it is; a nested map keeps only the fields it names. Everything else is
+// dropped: Env, Args, Cmd, Entrypoint, Labels, Healthcheck and health-check output can
+// all hold passwords, tokens or API keys.
+var inspectFields = map[string]any{
+	"Id":           nil,
+	"Name":         nil,
+	"Created":      nil,
+	"Image":        nil,
+	"RestartCount": nil,
+	"State": map[string]any{
+		"Status":     nil,
+		"Running":    nil,
+		"Paused":     nil,
+		"Restarting": nil,
+		"OOMKilled":  nil,
+		"Dead":       nil,
+		"Pid":        nil,
+		"ExitCode":   nil,
+		"StartedAt":  nil,
+		"FinishedAt": nil,
+		"Health": map[string]any{
+			"Status":        nil,
+			"FailingStreak": nil,
+		},
+	},
+	"Config": map[string]any{
+		"Image":        nil,
+		"User":         nil,
+		"ExposedPorts": nil,
+	},
+	"HostConfig": map[string]any{
+		"NetworkMode":   nil,
+		"RestartPolicy": nil,
+		"PortBindings":  nil,
+		"Privileged":    nil,
+		"Memory":        nil,
+		"NanoCpus":      nil,
+	},
+	"Mounts": nil,
+	"NetworkSettings": map[string]any{
+		"Ports": nil,
+	},
+}
+
+// keepFields returns a copy of in with only the fields named in allow.
+func keepFields(in, allow map[string]any) map[string]any {
+	out := make(map[string]any, len(allow))
+	for k, sub := range allow {
+		v, ok := in[k]
+		if !ok {
+			continue
+		}
+		if sub == nil {
+			out[k] = v
+			continue
+		}
+		if m, ok := v.(map[string]any); ok {
+			out[k] = keepFields(m, sub.(map[string]any))
+		}
+	}
+	return out
+}
+
+// StripDockerInspectSecrets reduces docker inspect JSON output to inspectFields
+// so container secrets (passwords, tokens, API keys) are never leaked to agents.
 func StripDockerInspectSecrets(raw []byte) ([]byte, error) {
 	var items []map[string]any
 	if err := json.Unmarshal(raw, &items); err != nil {
 		return nil, err
 	}
-	for _, item := range items {
-		if cfg, ok := item["Config"].(map[string]any); ok {
-			delete(cfg, "Env")
-		}
+	for i, item := range items {
+		items[i] = keepFields(item, inspectFields)
 	}
 	out, err := json.MarshalIndent(items, "", "  ")
 	if err != nil {
