@@ -2,12 +2,12 @@
 <!DOCTYPE PLUGIN [
 <!ENTITY name        "unraid-agent-ssh">
 <!ENTITY author      "sailingbikeruk">
-<!ENTITY version     "2026.12.19a">
+<!ENTITY version     "2026.12.23">
 <!ENTITY launch      "Settings/UnraidAgentSSH">
 <!ENTITY gitURL      "https://raw.githubusercontent.com/&author;/&name;/main">
 <!ENTITY pluginURL   "&gitURL;/plugin/&name;.plg">
 <!ENTITY txzURL      "https://github.com/&author;/&name;/releases/download/v&version;/&name;-&version;.txz">
-<!ENTITY txzSHA256   "0c26653b890810a888b9a4d78c337397a5ff2229cfa6b3453457561c8ee03e5e">
+<!ENTITY txzSHA256   "8efd1054b65fe0da48ef5a0375db857b37fd095f044431afca182f03468fa0fd">
 <!ENTITY plugin      "/boot/config/plugins/&name;">
 <!ENTITY emhttp      "/usr/local/emhttp/plugins/&name;">
 ]>
