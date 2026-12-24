@@ -84,6 +84,8 @@ func (p *Provisioner) Apply() (StatusInfo, error) {
 			_ = p.stopUnlocked()
 			_ = os.Remove(p.Paths.SudoersFile)
 			_ = os.Remove(p.Paths.SSHDConfigFile())
+			_ = os.Remove(p.Paths.LegacySSHDConfigFile())
+			_ = os.Remove(p.Paths.DaemonBinary)
 			_ = p.clearAuthorizedKeys()
 			if !settings.Enabled {
 				p.removeManagedUsers()
@@ -125,9 +127,13 @@ func (p *Provisioner) Apply() (StatusInfo, error) {
 		if err := p.writeSudoers(); err != nil {
 			return err
 		}
+		if _, err := p.ensureDaemonBinary(); err != nil {
+			return err
+		}
 		if err := p.writeSSHDConfig(settings, enabledUsers); err != nil {
 			return err
 		}
+		_ = os.Remove(p.Paths.LegacySSHDConfigFile())
 		if err := p.restartUnlocked(); err != nil {
 			return err
 		}
@@ -149,21 +155,21 @@ func (p *Provisioner) startUnlocked() error {
 	if running, _ := p.isRunning(); running {
 		return nil
 	}
-	sshdBin, err := findBin("sshd")
+	daemonBin, err := p.ensureDaemonBinary()
 	if err != nil {
 		return err
 	}
 	if _, err := os.Stat(p.Paths.SSHDConfigFile()); err != nil {
-		return fmt.Errorf("sshd_config missing (%w); run apply first", err)
+		return fmt.Errorf("daemon config missing (%w); run apply first", err)
 	}
 	_ = os.MkdirAll("/var/empty", 0o755)
 	_ = os.MkdirAll("/run/sshd", 0o755)
 
-	cmd := exec.Command(sshdBin, "-f", p.Paths.SSHDConfigFile())
+	cmd := exec.Command(daemonBin, "-f", p.Paths.SSHDConfigFile())
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("start secondary sshd: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("start secondary SSH daemon: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 
 	deadline := time.Now().Add(2 * time.Second)
@@ -173,7 +179,7 @@ func (p *Provisioner) startUnlocked() error {
 		}
 		time.Sleep(50 * time.Millisecond)
 	}
-	return errors.New("secondary sshd started but PID file did not appear")
+	return errors.New("secondary SSH daemon started but PID file did not appear")
 }
 
 func (p *Provisioner) Stop() error {
@@ -181,27 +187,37 @@ func (p *Provisioner) Stop() error {
 }
 
 func (p *Provisioner) stopUnlocked() error {
-	running, pid := p.isRunning()
+	p.stopPIDFile(p.Paths.PIDFile(), p.daemonProcessToken(), false)
+	// Cleanly stop any pre-upgrade daemon still tracked by the legacy sshd.pid file.
+	p.stopPIDFile(p.Paths.LegacyPIDFile(), []byte("sshd"), true)
+	return nil
+}
+
+func (p *Provisioner) stopPIDFile(pidPath string, expectedToken []byte, guardNativeSSHD bool) {
+	running, pid := checkPIDFile(pidPath, expectedToken)
 	if !running || pid <= 0 {
-		_ = os.Remove(p.Paths.PIDFile())
-		return nil
+		_ = os.Remove(pidPath)
+		return
+	}
+	if guardNativeSSHD && isNativeSSHDPID(pid) {
+		_ = os.Remove(pidPath)
+		return
 	}
 	proc, err := os.FindProcess(pid)
 	if err == nil {
 		_ = proc.Signal(syscall.SIGTERM)
 		deadline := time.Now().Add(3 * time.Second)
 		for time.Now().Before(deadline) {
-			if still, _ := p.isRunning(); !still {
+			if still, _ := checkPIDFile(pidPath, expectedToken); !still {
 				break
 			}
 			time.Sleep(50 * time.Millisecond)
 		}
-		if still, _ := p.isRunning(); still {
+		if still, _ := checkPIDFile(pidPath, expectedToken); still {
 			_ = proc.Signal(syscall.SIGKILL)
 		}
 	}
-	_ = os.Remove(p.Paths.PIDFile())
-	return nil
+	_ = os.Remove(pidPath)
 }
 
 func (p *Provisioner) Restart() error {
@@ -246,6 +262,13 @@ func (p *Provisioner) Uninstall(purgeConfig bool) error {
 	_ = p.stopUnlocked()
 	p.removeManagedUsers()
 	_ = os.Remove(p.Paths.SudoersFile)
+	if p.Paths.DaemonBinary != "" {
+		_ = os.Remove(p.Paths.DaemonBinary)
+		daemonDir := filepath.Dir(p.Paths.DaemonBinary)
+		if strings.Contains(daemonDir, config.PluginName) {
+			_ = safeRemoveAll(daemonDir)
+		}
+	}
 	if err := safeRemoveAll(p.Paths.RuntimeDir); err != nil {
 		return err
 	}
@@ -479,13 +502,49 @@ func (p *Provisioner) writeAuthorizedKeys(identities []config.Identity) error {
 	return nil
 }
 
-func (p *Provisioner) writeSSHDConfig(settings config.Settings, enabledUsers []string) error {
+// ensureDaemonBinary stages a dedicated copy (not a symlink) of the system sshd
+// binary under a distinct process name (e.g. agent-ssh-d). A copy gets its own
+// /proc/<pid>/exe path and inode, comm, and cmdline so Unraid's /etc/rc.d/rc.sshd
+// (which checks for running sshd processes by name/exe) never mistakes this plugin's
+// daemon for native port-22 sshd.
+func (p *Provisioner) ensureDaemonBinary() (string, error) {
 	sshdBin, err := findBin("sshd")
+	if err != nil {
+		return "", err
+	}
+	return stageDaemonBinary(sshdBin, p.Paths.DaemonBinary)
+}
+
+func stageDaemonBinary(srcBin, dstBin string) (string, error) {
+	cleaned := filepath.Clean(dstBin)
+	if !filepath.IsAbs(cleaned) || cleaned == "/" {
+		return "", fmt.Errorf("invalid daemon binary path %q", dstBin)
+	}
+	if err := os.MkdirAll(filepath.Dir(cleaned), 0o755); err != nil {
+		return "", fmt.Errorf("create daemon binary dir: %w", err)
+	}
+	srcBytes, err := os.ReadFile(srcBin)
+	if err != nil {
+		return "", fmt.Errorf("read system sshd binary %s: %w", srcBin, err)
+	}
+	if st, err := os.Lstat(cleaned); err == nil && st.Mode().IsRegular() && st.Mode().Perm() == 0o755 && st.Size() == int64(len(srcBytes)) {
+		if dstBytes, err := os.ReadFile(cleaned); err == nil && bytes.Equal(srcBytes, dstBytes) {
+			return cleaned, nil
+		}
+	}
+	if err := writeAtomic(cleaned, srcBytes, 0o755); err != nil {
+		return "", fmt.Errorf("stage daemon binary %s: %w", cleaned, err)
+	}
+	return cleaned, nil
+}
+
+func (p *Provisioner) writeSSHDConfig(settings config.Settings, enabledUsers []string) error {
+	daemonBin, err := p.ensureDaemonBinary()
 	if err != nil {
 		return err
 	}
 	content := RenderSSHDConfig(p.Paths, settings, enabledUsers)
-	tmp, err := os.CreateTemp(p.Paths.EtcDir, ".sshd_config-*")
+	tmp, err := os.CreateTemp(p.Paths.EtcDir, ".daemon.conf-*")
 	if err != nil {
 		return err
 	}
@@ -504,11 +563,11 @@ func (p *Provisioner) writeSSHDConfig(settings config.Settings, enabledUsers []s
 		return err
 	}
 
-	cmd := exec.Command(sshdBin, "-t", "-f", tmpPath)
+	cmd := exec.Command(daemonBin, "-t", "-f", tmpPath)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("sshd -t validation failed: %w: %s", err, strings.TrimSpace(stderr.String()))
+		return fmt.Errorf("daemon config validation (-t) failed: %w: %s", err, strings.TrimSpace(stderr.String()))
 	}
 	return os.Rename(tmpPath, p.Paths.SSHDConfigFile())
 }
@@ -551,8 +610,20 @@ func (p *Provisioner) writeSudoers() error {
 	return os.Rename(tmpPath, p.Paths.SudoersFile)
 }
 
+func (p *Provisioner) daemonProcessToken() []byte {
+	name := filepath.Base(p.Paths.DaemonBinary)
+	if name == "" || name == "." || name == "/" {
+		name = config.DaemonName
+	}
+	return []byte(name)
+}
+
 func (p *Provisioner) isRunning() (bool, int) {
-	data, err := os.ReadFile(p.Paths.PIDFile())
+	return checkPIDFile(p.Paths.PIDFile(), p.daemonProcessToken())
+}
+
+func checkPIDFile(pidPath string, expectedToken []byte) (bool, int) {
+	data, err := os.ReadFile(pidPath)
 	if err != nil {
 		return false, 0
 	}
@@ -564,10 +635,24 @@ func (p *Provisioner) isRunning() (bool, int) {
 		return false, 0
 	}
 	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
-	if err == nil && !bytes.Contains(cmdline, []byte("sshd")) {
+	if err == nil && len(expectedToken) > 0 && !bytes.Contains(cmdline, expectedToken) {
 		return false, 0
 	}
 	return true, pid
+}
+
+func isNativeSSHDPID(pid int) bool {
+	for _, path := range []string{"/var/run/sshd.pid", "/run/sshd.pid"} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		nativePID, err := strconv.Atoi(strings.TrimSpace(string(data)))
+		if err == nil && nativePID == pid {
+			return true
+		}
+	}
+	return false
 }
 
 func listManagedPasswdUsers() (map[string]int, error) {

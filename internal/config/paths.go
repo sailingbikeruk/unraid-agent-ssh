@@ -7,6 +7,7 @@ import (
 
 const (
 	PluginName      = "unraid-agent-ssh"
+	DaemonName      = "agent-ssh-d"
 	ManagedGroup    = "unraid-agent-ssh"
 	ManagedGroupGID = 20000
 	MinUID          = 20001
@@ -25,6 +26,7 @@ type Paths struct {
 	EmhttpStateDir string
 	SyslogFile     string
 	BinaryPath     string
+	DaemonBinary   string
 }
 
 func DefaultPaths() Paths {
@@ -37,18 +39,21 @@ func DefaultPaths() Paths {
 		EmhttpStateDir: envOr("UNRAID_AGENT_SSH_EMHTTP_DIR", "/var/local/emhttp"),
 		SyslogFile:     envOr("UNRAID_AGENT_SSH_SYSLOG_FILE", "/var/log/syslog"),
 		BinaryPath:     envOr("UNRAID_AGENT_SSH_BINARY", "/usr/local/sbin/"+PluginName),
+		DaemonBinary:   envOr("UNRAID_AGENT_SSH_DAEMON_BINARY", "/usr/local/libexec/"+PluginName+"/"+DaemonName),
 	}
 }
 
-func (p Paths) SettingsFile() string       { return filepath.Join(p.ConfigDir, "settings.json") }
-func (p Paths) IdentitiesFile() string     { return filepath.Join(p.ConfigDir, "identities.json") }
-func (p Paths) KeysDir() string            { return filepath.Join(p.ConfigDir, "keys") }
-func (p Paths) HostKeysDir() string        { return filepath.Join(p.ConfigDir, "host_keys") }
-func (p Paths) AuthorizedKeysDir() string  { return filepath.Join(p.RuntimeDir, "authorized_keys") }
-func (p Paths) PIDFile() string            { return filepath.Join(p.RuntimeDir, "sshd.pid") }
-func (p Paths) SSHDConfigFile() string     { return filepath.Join(p.EtcDir, "sshd_config") }
-func (p Paths) VarIniFile() string         { return filepath.Join(p.EmhttpStateDir, "var.ini") }
-func (p Paths) DisksIniFile() string       { return filepath.Join(p.EmhttpStateDir, "disks.ini") }
+func (p Paths) SettingsFile() string         { return filepath.Join(p.ConfigDir, "settings.json") }
+func (p Paths) IdentitiesFile() string       { return filepath.Join(p.ConfigDir, "identities.json") }
+func (p Paths) KeysDir() string              { return filepath.Join(p.ConfigDir, "keys") }
+func (p Paths) HostKeysDir() string          { return filepath.Join(p.ConfigDir, "host_keys") }
+func (p Paths) AuthorizedKeysDir() string    { return filepath.Join(p.RuntimeDir, "authorized_keys") }
+func (p Paths) PIDFile() string              { return filepath.Join(p.RuntimeDir, "daemon.pid") }
+func (p Paths) SSHDConfigFile() string       { return filepath.Join(p.EtcDir, "daemon.conf") }
+func (p Paths) LegacyPIDFile() string        { return filepath.Join(p.RuntimeDir, "sshd.pid") }
+func (p Paths) LegacySSHDConfigFile() string { return filepath.Join(p.EtcDir, "sshd_config") }
+func (p Paths) VarIniFile() string           { return filepath.Join(p.EmhttpStateDir, "var.ini") }
+func (p Paths) DisksIniFile() string         { return filepath.Join(p.EmhttpStateDir, "disks.ini") }
 
 func envOr(key, fallback string) string {
 	if v := os.Getenv(key); v != "" {

@@ -88,6 +88,45 @@ EOF
 
 /usr/local/sbin/unraid-agent-ssh status
 
+echo "=== Test 0: Process isolation from native Unraid rc.sshd ==="
+DAEMON_PID="$(cat /run/unraid-agent-ssh/daemon.pid)"
+if [ "$(cat "/proc/$DAEMON_PID/comm")" != "agent-ssh-d" ]; then
+  echo "FAIL: expected daemon comm=agent-ssh-d, got $(cat "/proc/$DAEMON_PID/comm")" >&2
+  exit 1
+fi
+if pidof sshd >/dev/null 2>&1; then
+  echo "FAIL: pidof sshd matched plugin daemon!" >&2
+  exit 1
+fi
+if pgrep sshd >/dev/null 2>&1; then
+  echo "FAIL: pgrep sshd matched plugin daemon!" >&2
+  exit 1
+fi
+if pgrep -f sshd >/dev/null 2>&1; then
+  echo "FAIL: pgrep -f sshd matched plugin daemon!" >&2
+  exit 1
+fi
+pgrep -x agent-ssh-d | grep -qx "$DAEMON_PID"
+
+# Verify coexistence with native /usr/sbin/sshd (simulating Unraid rc.sshd restart)
+ssh-keygen -A >/dev/null 2>&1
+mkdir -p /run/sshd
+/usr/sbin/sshd -o PidFile=/var/run/sshd.pid
+NATIVE_PID="$(cat /var/run/sshd.pid)"
+kill "$NATIVE_PID"
+for _ in $(seq 1 20); do
+  kill -0 "$NATIVE_PID" 2>/dev/null || break
+  sleep 0.1
+done
+if pidof sshd >/dev/null 2>&1 || pgrep sshd >/dev/null 2>&1; then
+  echo "FAIL: after stopping native sshd, rc.sshd checks would falsely detect plugin daemon!" >&2
+  exit 1
+fi
+/usr/sbin/sshd -o PidFile=/var/run/sshd.pid
+NATIVE_PID="$(cat /var/run/sshd.pid)"
+kill -0 "$NATIVE_PID"
+kill -0 "$DAEMON_PID"
+
 SSH_OPTS="-o StrictHostKeyChecking=no -o UserKnownHostsFile=/dev/null -o BatchMode=yes -o LogLevel=ERROR -p 2222"
 
 echo "=== Test 1: agent-diag allowed commands ==="
@@ -169,11 +208,35 @@ echo "$AUDIT" | grep -q '"decision": "allow"'
 echo "$AUDIT" | grep -q '"decision": "deny"'
 echo "$AUDIT" | grep -q '\[truncated '
 
-echo "=== Test 6: Clean uninstall ==="
+echo "=== Test 6: Legacy sshd.pid upgrade migration ==="
+/usr/local/sbin/unraid-agent-ssh stop >/dev/null
+sed 's|daemon.pid|sshd.pid|' /etc/unraid-agent-ssh/daemon.conf > /etc/unraid-agent-ssh/sshd_config
+/usr/sbin/sshd -f /etc/unraid-agent-ssh/sshd_config
+LEGACY_PID="$(cat /run/unraid-agent-ssh/sshd.pid)"
+kill -0 "$LEGACY_PID"
+/usr/local/sbin/unraid-agent-ssh apply >/dev/null
+if kill -0 "$LEGACY_PID" 2>/dev/null; then
+  echo "FAIL: legacy sshd process ($LEGACY_PID) was not stopped during upgrade apply!" >&2
+  exit 1
+fi
+if [ -e /run/unraid-agent-ssh/sshd.pid ] || [ -e /etc/unraid-agent-ssh/sshd_config ]; then
+  echo "FAIL: legacy sshd.pid or sshd_config still exists after apply!" >&2
+  exit 1
+fi
+# Native sshd must remain untouched throughout upgrade migration.
+kill -0 "$NATIVE_PID"
+ssh $SSH_OPTS -i "$KEY_DIR/diag_key" agent-diag@127.0.0.1 "uptime" >/dev/null
+
+echo "=== Test 7: Clean uninstall ==="
 /usr/local/sbin/unraid-agent-ssh uninstall
 if id agent-diag >/dev/null 2>&1; then
   echo "FAIL: agent-diag user still exists after uninstall!" >&2
   exit 1
 fi
+if [ -e /usr/local/libexec/unraid-agent-ssh/agent-ssh-d ]; then
+  echo "FAIL: staged daemon binary still exists after uninstall!" >&2
+  exit 1
+fi
+kill -0 "$NATIVE_PID"
 
 echo "ALL INTEGRATION TESTS PASSED!"
