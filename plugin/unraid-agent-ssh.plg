@@ -15,6 +15,10 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="6.12.0" icon="key" support="https://forums.unraid.net/topic/201664-plugin-agent-ssh-persistent-multi-identity-non-root-ssh-for-ai-agents-automation/">
 
 <CHANGES>
+### 2026.12.24
+- Compatibility: run the secondary SSH daemon from a staged copy named `agent-ssh-d` with `daemon.conf`/`daemon.pid` so Unraid's `/etc/rc.d/rc.sshd` process checks (`pidof`/`pgrep`) never mistake the plugin daemon for native port-22 `sshd` and refuse to restart native SSH.
+- Upgrade: cleanly stop and remove legacy `sshd.pid`/`sshd_config` runtime files during `apply` without touching native `/var/run/sshd.pid`.
+
 ### 2026.12.23
 - Security: restrict `docker inspect` output to an explicit allowlist of known-safe status, port, mount, and resource fields (drops Env, Args, Cmd, Entrypoint, Labels, Healthcheck, and health-check logs).
 - Audit log: truncate oversized command and reason fields (256-byte UTF-8-safe cap) so large refused commands cannot rapidly rotate older audit entries.
