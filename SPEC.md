@@ -28,7 +28,7 @@ Any solution targeting Unraid must account for how the OS works:
 ### Option A (Recommended for Host + Docker + Share Tasks): Native Unraid Plugin (`.plg` + WebGUI)
 Best if agents need host-level Unraid visibility/actions (e.g., array/SMART/ZFS status, host logs, restarting specific Docker containers, running specific User Scripts, or scoped file access).
 
-- **Isolated secondary `sshd` instance** running on a dedicated port (default e.g. `2222`), using Unraid’s built-in OpenSSH binary (`/usr/sbin/sshd`) with its own config, PID file, and host keys. Native Unraid SSH on port 22 remains untouched.
+- **Isolated secondary OpenSSH daemon (`agent-ssh-d`)** running on a dedicated port (default e.g. `2222`), launched from a staged copy of Unraid's built-in OpenSSH binary (`/usr/sbin/sshd` -> `/usr/local/libexec/unraid-agent-ssh/agent-ssh-d`) with its own config (`daemon.conf`), PID file (`daemon.pid`), and host keys. Using a dedicated binary copy avoids colliding with Unraid's `/etc/rc.d/rc.sshd` process checks (`pidof`/`pgrep`), leaving native Unraid SSH on port 22 untouched.
 - **Persistent identity registry** on `/boot/config/plugins/<plugin-name>/` re-provisioned at boot via Unraid plugin event hooks (`started` / boot install).
 - **Least-privilege enforcement per identity** using OpenSSH `Match User` + `ForceCommand` (and/or `authorized_keys` options: `no-port-forwarding,no-agent-forwarding,no-X11-forwarding,no-pty`) routing into a **small, auditable allowlisted command dispatcher** and tightly constrained `/etc/sudoers.d/` rules.
 - **Unraid WebGUI Settings page** to manage identities, public keys, capability profiles, enable/disable toggles, and view an audit log.
@@ -53,8 +53,9 @@ Best if agents only need scoped SFTP/file access to specific bind-mounted shares
   - `/usr/local/sbin/unraid-agent-ssh` — single static Go binary (`CGO_ENABLED=0 GOOS=linux GOARCH=amd64`, SHA256-verified in `.plg`).
   - `/usr/local/emhttp/plugins/unraid-agent-ssh/` — Unraid WebGUI `.page`, thin PHP API endpoint, assets, and event scripts (`event/started`, `event/stopping_svcs`).
 - **Runtime (RAM):**
-  - `/etc/unraid-agent-ssh/sshd_config` — generated from `settings.json` + `identities.json`.
-  - `/run/unraid-agent-ssh/sshd.pid`
+  - `/usr/local/libexec/unraid-agent-ssh/agent-ssh-d` — staged copy of `/usr/sbin/sshd` (distinct path, inode, `comm`, and `cmdline` so Unraid's `/etc/rc.d/rc.sshd` never mistakes it for native port-22 `sshd`).
+  - `/etc/unraid-agent-ssh/daemon.conf` — generated from `settings.json` + `identities.json`.
+  - `/run/unraid-agent-ssh/daemon.pid`
   - `/run/unraid-agent-ssh/authorized_keys/<username>` — root-owned `0644` generated key files referenced via `AuthorizedKeysFile /run/unraid-agent-ssh/authorized_keys/%u` (avoids needing persistent `/home/<user>` directories on flash or array).
   - `/etc/sudoers.d/unraid-agent-ssh` — strictly generated, wildcard-free rule validated with `visudo -c` before activation.
   - `/var/log/unraid-agent-ssh/audit.log` — root-owned (`0640`) JSON-lines audit log recording timestamp, identity, client IP, requested command, allow/deny decision, and exit code.
@@ -118,11 +119,11 @@ Each managed identity has:
 - Located under **Settings -> Agent SSH** (`UnraidAgentSSH.page`) targeting **Unraid 7.x+** (compatible with 6.12+ where straightforward).
 - **Thin PHP frontend + single Go backend:**
   - PHP validates `csrf_token` on every POST/state-changing request, forwards structured JSON payloads to `/usr/local/sbin/unraid-agent-ssh` via `proc_open` (argv array, never shell interpolation), and escapes all rendered HTML output.
-  - All config validation, user provisioning, `sshd_config` / `sudoers.d` generation (`sshd -t` + `visudo -c`), daemon management (`apply`, `start`, `stop`, `restart`, `status`), and audit log reading live in the unit-tested Go binary.
+  - All config validation, user provisioning, `daemon.conf` / `sudoers.d` generation (`agent-ssh-d -t` + `visudo -c`), daemon management (`apply`, `start`, `stop`, `restart`, `status`), and audit log reading live in the unit-tested Go binary.
 - **Clean lifecycle:**
   - `.plg` installs a versioned `.txz` Slackware package built via GitHub Actions and verified by SHA256.
-  - Boot/array hook (`event/started` and plugin install) runs `unraid-agent-ssh apply` to recreate managed users, regenerate `sshd_config` + `sudoers.d`, and start the secondary `sshd`.
-  - Uninstall runs `unraid-agent-ssh uninstall` to stop the secondary `sshd`, remove managed users (`userdel`), remove `/etc/sudoers.d/unraid-agent-ssh` and runtime files, and leave native Unraid SSH (port 22) untouched.
+  - Boot/array hook (`event/started` and plugin install) runs `unraid-agent-ssh apply` to recreate managed users, stage `agent-ssh-d`, regenerate `daemon.conf` + `sudoers.d`, and start the secondary daemon.
+  - Uninstall runs `unraid-agent-ssh uninstall` to stop `agent-ssh-d`, remove the staged binary, managed users (`userdel`), `/etc/sudoers.d/unraid-agent-ssh`, and runtime files, and leave native Unraid SSH (port 22) untouched.
 
 ---
 
