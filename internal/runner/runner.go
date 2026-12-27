@@ -1,7 +1,6 @@
 package runner
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -65,10 +64,26 @@ func (r *Runner) Execute(id config.Identity, plan *policy.Plan) (int, error) {
 	case policy.KindDockerPS:
 		return r.runDockerPS(ctx, id, plan)
 
+	case policy.KindDockerStatus:
+		return r.runDockerStatus(ctx, id, plan)
+
 	case policy.KindDockerInspect:
+		if plan.RequireStackCheck {
+			if err := r.verifyContainerInAllowedStacks(ctx, id, plan.Container); err != nil {
+				return 126, err
+			}
+		}
 		return r.runDockerInspect(ctx, plan)
 
-	case policy.KindExec, policy.KindDockerLogs, policy.KindDockerRestart:
+	case policy.KindDockerLogs, policy.KindDockerRestart:
+		if plan.RequireStackCheck {
+			if err := r.verifyContainerInAllowedStacks(ctx, id, plan.Container); err != nil {
+				return 126, err
+			}
+		}
+		return r.runExternal(ctx, id, plan)
+
+	case policy.KindExec:
 		return r.runExternal(ctx, id, plan)
 
 	default:
@@ -223,82 +238,6 @@ func StripDockerInspectSecrets(raw []byte) ([]byte, error) {
 	return append(out, '\n'), nil
 }
 
-type dockerPSRow struct {
-	ID     string `json:"ID"`
-	Names  string `json:"Names"`
-	Image  string `json:"Image"`
-	State  string `json:"State"`
-	Status string `json:"Status"`
-}
-
-func (r *Runner) runDockerPS(ctx context.Context, id config.Identity, plan *policy.Plan) (int, error) {
-	binPath, err := resolveSafeBinary("docker")
-	if err != nil {
-		return 127, err
-	}
-	args := []string{"ps"}
-	if plan.DockerAll {
-		args = append(args, "-a")
-	}
-	args = append(args, "--format", "{{json .}}")
-
-	cmd := exec.CommandContext(ctx, binPath, args...)
-	var outBuf bytes.Buffer
-	cmd.Stdout = &outBuf
-	cmd.Stderr = r.Stderr
-	cmd.Env = []string{"PATH=" + safePath, "LANG=C.UTF-8"}
-
-	if err := cmd.Run(); err != nil {
-		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
-			return 124, fmt.Errorf("command timed out after %ds", r.Settings.CommandTimeoutSec)
-		}
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			return exitErr.ExitCode(), nil
-		}
-		return 1, err
-	}
-
-	filtered := make([]dockerPSRow, 0)
-	scanner := bufio.NewScanner(&outBuf)
-	for scanner.Scan() {
-		line := strings.TrimSpace(scanner.Text())
-		if line == "" {
-			continue
-		}
-		var row dockerPSRow
-		if err := json.Unmarshal([]byte(line), &row); err != nil {
-			continue
-		}
-		matched := false
-		for _, n := range strings.Split(row.Names, ",") {
-			name := strings.TrimPrefix(strings.TrimSpace(n), "/")
-			if slices.Contains(id.Capabilities.Docker.AllowedContainers, name) {
-				matched = true
-				break
-			}
-		}
-		if matched {
-			filtered = append(filtered, row)
-		}
-	}
-
-	if plan.JSONOutput {
-		enc := json.NewEncoder(r.Stdout)
-		enc.SetIndent("", "  ")
-		if err := enc.Encode(filtered); err != nil {
-			return 1, err
-		}
-		return 0, nil
-	}
-
-	fmt.Fprintln(r.Stdout, "CONTAINER ID\tNAME\tIMAGE\tSTATE\tSTATUS")
-	for _, row := range filtered {
-		fmt.Fprintf(r.Stdout, "%s\t%s\t%s\t%s\t%s\n", row.ID, row.Names, row.Image, row.State, row.Status)
-	}
-	return 0, nil
-}
-
 func (r *Runner) writeCapabilities(id config.Identity, asJSON bool) error {
 	if asJSON {
 		payload := map[string]any{
@@ -338,11 +277,21 @@ func (r *Runner) writeCapabilities(id config.Identity, asJSON bool) error {
 	}
 	dk := id.Capabilities.Docker
 	if dk.Enabled {
-		fmt.Fprintf(r.Stdout, "  - docker actions: %s (inspect returns safe fields only)\n", strings.Join(dk.Actions, ", "))
+		actionsDesc := strings.Join(dk.Actions, ", ")
+		if slices.Contains(dk.Actions, "ps") {
+			fmt.Fprintf(r.Stdout, "  - docker actions: %s, status [--json] (inspect returns safe fields only)\n", actionsDesc)
+		} else {
+			fmt.Fprintf(r.Stdout, "  - docker actions: %s (inspect returns safe fields only)\n", actionsDesc)
+		}
 		if len(dk.AllowedContainers) == 0 {
 			fmt.Fprintln(r.Stdout, "  - allowed containers: (none)")
 		} else {
 			fmt.Fprintf(r.Stdout, "  - allowed containers: %s\n", strings.Join(dk.AllowedContainers, ", "))
+		}
+		if len(dk.AllowedStacks) == 0 {
+			fmt.Fprintln(r.Stdout, "  - allowed stacks: (none)")
+		} else {
+			fmt.Fprintf(r.Stdout, "  - allowed stacks: %s\n", strings.Join(dk.AllowedStacks, ", "))
 		}
 	}
 	return nil

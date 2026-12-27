@@ -3,6 +3,12 @@ set -euo pipefail
 
 echo "=== Setting up mock Unraid environment ==="
 mkdir -p /boot/config/plugins/unraid-agent-ssh /var/local/emhttp /var/log
+mkdir -p /boot/config/plugins/compose.manager/projects/Obsidian-Dropbox-Backup
+mkdir -p /boot/config/plugins/compose.manager/projects/Immich
+printf 'Obsidian-Dropbox-Backup\n' > /boot/config/plugins/compose.manager/projects/Obsidian-Dropbox-Backup/name
+printf 'services: {}\n' > /boot/config/plugins/compose.manager/projects/Obsidian-Dropbox-Backup/docker-compose.yml
+printf 'Immich\n' > /boot/config/plugins/compose.manager/projects/Immich/name
+printf 'services: {}\n' > /boot/config/plugins/compose.manager/projects/Immich/docker-compose.yml
 
 cat > /var/local/emhttp/var.ini <<'EOF'
 NAME="TestUnraid"
@@ -27,12 +33,13 @@ EOF
 
 printf 'Dec 19 09:00:00 TestUnraid kernel: line 1\nDec 19 09:00:01 TestUnraid kernel: line 2\n' > /var/log/syslog
 
-# Mock docker CLI so we can test container allowlist isolation end-to-end.
+# Mock docker CLI so we can test container & Compose stack allowlist isolation end-to-end.
 cat > /usr/local/bin/docker <<'EOF'
 #!/usr/bin/env bash
 if [ "$1" = "ps" ]; then
-  echo '{"ID":"111111","Names":"plex","Image":"plexinc/pms","State":"running","Status":"Up 2 hours"}'
-  echo '{"ID":"222222","Names":"secret-vault","Image":"vault:latest","State":"running","Status":"Up 2 hours"}'
+  echo '{"ID":"111111","Names":"plex","Image":"plexinc/pms","State":"running","Status":"Up 2 hours","Project":"","WorkingDir":"","Service":""}'
+  echo '{"ID":"222222","Names":"secret-vault","Image":"vault:latest","State":"running","Status":"Up 2 hours","Project":"secret_stack","WorkingDir":"/boot/config/plugins/compose.manager/projects/SecretStack","Service":"vault"}'
+  echo '{"ID":"333333","Names":"backrest","Image":"garethgeorge/backrest","State":"running","Status":"Up 3 days","Project":"obsidian_dropbox_backup","WorkingDir":"/boot/config/plugins/compose.manager/projects/Obsidian-Dropbox-Backup","Service":"backrest"}'
   exit 0
 fi
 if [ "$1" = "logs" ]; then
@@ -40,8 +47,21 @@ if [ "$1" = "logs" ]; then
   exit 0
 fi
 if [ "$1" = "inspect" ]; then
-  echo '[{"Name":"/plex","Args":["--token","ARG-SECRET"],"State":{"Running":true,"Health":{"Status":"healthy","Log":[{"Output":"HEALTH-SECRET"}]}},"Config":{"Image":"plexinc/pms","Env":["PLEX_TOKEN=SUPER-SECRET-TOKEN","DB_PASS=secret123"],"Labels":{"auth":"LABEL-SECRET"}}}]'
-  exit 0
+  target="${*: -1}"
+  if [ "$target" = "plex" ]; then
+    echo '[{"Name":"/plex","Args":["--token","ARG-SECRET"],"State":{"Running":true,"Health":{"Status":"healthy","Log":[{"Output":"HEALTH-SECRET"}]}},"Config":{"Image":"plexinc/pms","Env":["PLEX_TOKEN=SUPER-SECRET-TOKEN","DB_PASS=secret123"],"Labels":{"auth":"LABEL-SECRET"}}}]'
+    exit 0
+  fi
+  if [ "$target" = "backrest" ]; then
+    echo '[{"Name":"/backrest","State":{"Running":true},"Config":{"Image":"garethgeorge/backrest","Env":["BACKREST_SECRET=SHOULD-NOT-LEAK"],"Labels":{"com.docker.compose.project":"obsidian_dropbox_backup","com.docker.compose.project.working_dir":"/boot/config/plugins/compose.manager/projects/Obsidian-Dropbox-Backup"}}}]'
+    exit 0
+  fi
+  if [ "$target" = "secret-vault" ]; then
+    echo '[{"Name":"/secret-vault","State":{"Running":true},"Config":{"Image":"vault:latest","Labels":{"com.docker.compose.project":"secret_stack","com.docker.compose.project.working_dir":"/boot/config/plugins/compose.manager/projects/SecretStack"}}}]'
+    exit 0
+  fi
+  echo "error: no such object: $target" >&2
+  exit 1
 fi
 if [ "$1" = "restart" ]; then
   echo "restarted ${*: -1}"
@@ -81,7 +101,7 @@ EOF
   "public_keys": ["$DOCKER_PUB"],
   "capabilities": {
     "diagnostics": {"enabled": false},
-    "docker": {"enabled": true, "allowed_containers": ["plex"], "actions": ["ps", "logs", "inspect", "restart"]}
+    "docker": {"enabled": true, "allowed_containers": ["plex"], "allowed_stacks": ["Obsidian-Dropbox-Backup", "Immich"], "actions": ["ps", "logs", "inspect", "restart"]}
   }
 }
 EOF
@@ -153,13 +173,28 @@ if ssh $SSH_OPTS -i "$KEY_DIR/diag_key" agent-diag@127.0.0.1 "docker ps" >/dev/n
   exit 1
 fi
 
-echo "=== Test 3: agent-docker container allowlist isolation ==="
+echo "=== Test 3: agent-docker container & Compose stack allowlist isolation ==="
+OUT_DISC="$(/usr/local/sbin/unraid-agent-ssh config discover-docker)"
+echo "$OUT_DISC" | grep -q '"Obsidian-Dropbox-Backup"'
+echo "$OUT_DISC" | grep -q '"Immich"'
+echo "$OUT_DISC" | grep -q '"plex"'
+
 OUT_PS="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker ps")"
 echo "$OUT_PS" | grep -q "plex"
+echo "$OUT_PS" | grep -q "backrest"
 if echo "$OUT_PS" | grep -q "secret-vault"; then
   echo "FAIL: secret-vault leaked in filtered docker ps!" >&2
   exit 1
 fi
+
+OUT_PSA="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker ps -a")"
+echo "$OUT_PSA" | grep -q "Immich (stack)"
+echo "$OUT_PSA" | grep -q "down"
+
+OUT_DSTAT="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker status --json")"
+echo "$OUT_DSTAT" | grep -q '"name": "Obsidian-Dropbox-Backup"'
+echo "$OUT_DSTAT" | grep -q '"name": "Immich"'
+echo "$OUT_DSTAT" | grep -q '"state": "down"'
 
 OUT_INSPECT="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker inspect plex")"
 echo "$OUT_INSPECT" | grep -q '"Image": "plexinc/pms"'
@@ -171,9 +206,24 @@ for SECRET in SUPER-SECRET-TOKEN ARG-SECRET HEALTH-SECRET LABEL-SECRET; do
   fi
 done
 
+# Stack-authorized container inspect & restart (without listing backrest in allowed_containers)
+OUT_STACK_INSP="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker inspect backrest")"
+echo "$OUT_STACK_INSP" | grep -q '"Image": "garethgeorge/backrest"'
+if echo "$OUT_STACK_INSP" | grep -q "SHOULD-NOT-LEAK"; then
+  echo "FAIL: BACKREST_SECRET leaked in stack-authorized docker inspect!" >&2
+  exit 1
+fi
+
+OUT_STACK_RESTART="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker restart backrest")"
+echo "$OUT_STACK_RESTART" | grep -q "restarted backrest"
+
 OUT_RESTART="$(ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker restart plex")"
 echo "$OUT_RESTART" | grep -q "restarted plex"
 
+if ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker inspect secret-vault" >/dev/null 2>&1; then
+  echo "FAIL: disallowed stack container inspect succeeded!" >&2
+  exit 1
+fi
 if ssh $SSH_OPTS -i "$KEY_DIR/docker_key" agent-docker@127.0.0.1 "docker restart secret-vault" >/dev/null 2>&1; then
   echo "FAIL: disallowed container restart succeeded!" >&2
   exit 1

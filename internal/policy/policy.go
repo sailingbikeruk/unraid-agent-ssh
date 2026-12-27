@@ -19,6 +19,7 @@ const (
 	KindSyslog        PlanKind = "syslog"
 	KindExec          PlanKind = "exec"
 	KindDockerPS      PlanKind = "docker_ps"
+	KindDockerStatus  PlanKind = "docker_status"
 	KindDockerLogs    PlanKind = "docker_logs"
 	KindDockerInspect PlanKind = "docker_inspect"
 	KindDockerRestart PlanKind = "docker_restart"
@@ -26,15 +27,16 @@ const (
 
 // Plan is a fully validated, authorized execution plan produced from SSH_ORIGINAL_COMMAND.
 type Plan struct {
-	Kind       PlanKind
-	Action     string
-	Binary     string
-	Args       []string
-	NeedsRoot  bool
-	JSONOutput bool
-	Lines      int
-	DockerAll  bool
-	Container  string
+	Kind              PlanKind
+	Action            string
+	Binary            string
+	Args              []string
+	NeedsRoot         bool
+	JSONOutput        bool
+	Lines             int
+	DockerAll         bool
+	Container         string
+	RequireStackCheck bool
 }
 
 var (
@@ -491,10 +493,14 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 		return nil, fmt.Errorf("docker capability is not granted to %s", id.Username)
 	}
 	if len(args) == 0 {
-		return nil, errors.New("docker requires a subcommand (ps, logs, inspect, restart)")
+		return nil, errors.New("docker requires a subcommand (ps, status, logs, inspect, restart)")
 	}
 	sub := args[0]
-	if !slices.Contains(id.Capabilities.Docker.Actions, sub) {
+	requiredAction := sub
+	if sub == "status" {
+		requiredAction = "ps"
+	}
+	if !slices.Contains(id.Capabilities.Docker.Actions, requiredAction) {
 		return nil, fmt.Errorf("docker action %q is not granted to %s", sub, id.Username)
 	}
 	rest := args[1:]
@@ -518,6 +524,23 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 			Action:     "docker:ps",
 			NeedsRoot:  true,
 			DockerAll:  all,
+			JSONOutput: jsonOut,
+		}, nil
+
+	case "status":
+		jsonOut := false
+		for _, a := range rest {
+			switch a {
+			case "--json":
+				jsonOut = true
+			default:
+				return nil, fmt.Errorf("unsupported flag %q for docker status", a)
+			}
+		}
+		return &Plan{
+			Kind:       KindDockerStatus,
+			Action:     "docker:status",
+			NeedsRoot:  true,
 			JSONOutput: jsonOut,
 		}, nil
 
@@ -573,7 +596,8 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 				container = a
 			}
 		}
-		if err := requireAllowedContainer(id, container); err != nil {
+		requireStack, err := checkContainerAccess(id, container)
+		if err != nil {
 			return nil, err
 		}
 		dockerArgs := []string{"logs", "--tail", strconv.Itoa(tailLines)}
@@ -585,13 +609,14 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 		}
 		dockerArgs = append(dockerArgs, "--", container)
 		return &Plan{
-			Kind:      KindDockerLogs,
-			Action:    "docker:logs:" + container,
-			Binary:    "docker",
-			Args:      dockerArgs,
-			NeedsRoot: true,
-			Container: container,
-			Lines:     tailLines,
+			Kind:              KindDockerLogs,
+			Action:            "docker:logs:" + container,
+			Binary:            "docker",
+			Args:              dockerArgs,
+			NeedsRoot:         true,
+			Container:         container,
+			Lines:             tailLines,
+			RequireStackCheck: requireStack,
 		}, nil
 
 	case "inspect":
@@ -599,16 +624,18 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 			return nil, errors.New("docker inspect requires exactly one allowlisted container name")
 		}
 		container := rest[0]
-		if err := requireAllowedContainer(id, container); err != nil {
+		requireStack, err := checkContainerAccess(id, container)
+		if err != nil {
 			return nil, err
 		}
 		return &Plan{
-			Kind:      KindDockerInspect,
-			Action:    "docker:inspect:" + container,
-			Binary:    "docker",
-			Args:      []string{"inspect", "--", container},
-			NeedsRoot: true,
-			Container: container,
+			Kind:              KindDockerInspect,
+			Action:            "docker:inspect:" + container,
+			Binary:            "docker",
+			Args:              []string{"inspect", "--", container},
+			NeedsRoot:         true,
+			Container:         container,
+			RequireStackCheck: requireStack,
 		}, nil
 
 	case "restart":
@@ -642,7 +669,8 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 				container = a
 			}
 		}
-		if err := requireAllowedContainer(id, container); err != nil {
+		requireStack, err := checkContainerAccess(id, container)
+		if err != nil {
 			return nil, err
 		}
 		dockerArgs := []string{"restart"}
@@ -651,12 +679,13 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 		}
 		dockerArgs = append(dockerArgs, "--", container)
 		return &Plan{
-			Kind:      KindDockerRestart,
-			Action:    "docker:restart:" + container,
-			Binary:    "docker",
-			Args:      dockerArgs,
-			NeedsRoot: true,
-			Container: container,
+			Kind:              KindDockerRestart,
+			Action:            "docker:restart:" + container,
+			Binary:            "docker",
+			Args:              dockerArgs,
+			NeedsRoot:         true,
+			Container:         container,
+			RequireStackCheck: requireStack,
 		}, nil
 
 	default:
@@ -664,17 +693,23 @@ func parseDocker(id config.Identity, settings config.Settings, args []string) (*
 	}
 }
 
-func requireAllowedContainer(id config.Identity, container string) error {
+// checkContainerAccess checks whether container is directly in allowed_containers.
+// If not, and the identity has allowed_stacks configured, it returns requireStackCheck=true
+// so the root runner verifies the container's Compose stack labels fail-closed before execution.
+func checkContainerAccess(id config.Identity, container string) (bool, error) {
 	if container == "" {
-		return errors.New("container name is required")
+		return false, errors.New("container name is required")
 	}
 	if err := config.ValidateContainerName(container); err != nil {
-		return err
+		return false, err
 	}
-	if !slices.Contains(id.Capabilities.Docker.AllowedContainers, container) {
-		return fmt.Errorf("container %q is not in %s's allowed_containers list", container, id.Username)
+	if slices.Contains(id.Capabilities.Docker.AllowedContainers, container) {
+		return false, nil
 	}
-	return nil
+	if len(id.Capabilities.Docker.AllowedStacks) > 0 {
+		return true, nil
+	}
+	return false, fmt.Errorf("container %q is not in %s's allowed_containers list", container, id.Username)
 }
 
 func parsePositiveInt(raw string, maxVal int) (int, error) {

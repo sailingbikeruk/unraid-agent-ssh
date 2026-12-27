@@ -136,3 +136,63 @@ func TestStoreUpsertToggleDelete(t *testing.T) {
 		t.Fatalf("DeleteIdentity failed: deleted=%v err=%v", deleted, err)
 	}
 }
+
+func TestValidateStackName(t *testing.T) {
+	valid := []string{
+		"Caddy",
+		"Obsidian-Dropbox-Backup",
+		"Proxmox_Pulse",
+		"obsidian_dropbox_backup",
+		"immich.prod",
+	}
+	for _, s := range valid {
+		if err := ValidateStackName(s); err != nil {
+			t.Errorf("expected stack %q to be valid, got: %v", s, err)
+		}
+	}
+
+	invalid := []string{
+		"",
+		"../etc",
+		"foo/bar",
+		"foo..bar",
+		"-leading-dash",
+		"has space",
+	}
+	for _, s := range invalid {
+		if err := ValidateStackName(s); err == nil {
+			t.Errorf("expected stack %q to fail validation", s)
+		}
+	}
+}
+
+func TestValidateIdentityAllowedStacks(t *testing.T) {
+	id := Identity{
+		Username:   "agent-stacks",
+		UID:        MinUID,
+		GID:        MinUID,
+		Enabled:    true,
+		PublicKeys: []string{makeFakeEd25519Key("stacks")},
+		Capabilities: Capabilities{
+			Docker: DockerCap{
+				Enabled:           true,
+				AllowedContainers: []string{"Plex-Media-Server"},
+				AllowedStacks:     []string{" Caddy ", "Immich", "Caddy", ""},
+				Actions:           []string{"ps", "inspect"},
+			},
+		},
+	}
+	if err := ValidateIdentity(&id); err != nil {
+		t.Fatalf("ValidateIdentity failed: %v", err)
+	}
+	if len(id.Capabilities.Docker.AllowedStacks) != 2 ||
+		id.Capabilities.Docker.AllowedStacks[0] != "Caddy" ||
+		id.Capabilities.Docker.AllowedStacks[1] != "Immich" {
+		t.Fatalf("unexpected normalized stacks: %#v", id.Capabilities.Docker.AllowedStacks)
+	}
+
+	id.Capabilities.Docker.AllowedStacks = []string{"../escape"}
+	if err := ValidateIdentity(&id); err == nil {
+		t.Fatal("expected path traversal stack name to fail validation")
+	}
+}

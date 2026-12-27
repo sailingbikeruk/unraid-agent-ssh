@@ -14,8 +14,15 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
 .assh-header { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .assh-badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-weight: 600; font-size: 12px; }
 .assh-badge-ok { background: #1e7e34; color: #fff; }
+.assh-badge-warn { background: #b86b00; color: #fff; }
 .assh-badge-stop { background: #6c757d; color: #fff; }
 .assh-badge-deny { background: #c0392b; color: #fff; }
+.assh-picker { border: 1px solid rgba(128,128,128,0.28); border-radius: 4px; padding: 10px; margin-top: 6px; background: rgba(128,128,128,0.06); }
+.assh-picker-list { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; }
+.assh-picker-item { display: flex; align-items: flex-start; gap: 8px; font-weight: normal; cursor: pointer; }
+.assh-picker-meta { font-size: 11px; opacity: 0.8; margin-top: 2px; }
+.assh-warn-box { margin-top: 8px; padding: 8px 10px; border-radius: 4px; background: rgba(184,107,0,0.16); border: 1px solid #b86b00; font-size: 12px; display: none; }
+.assh-warn-box ul { margin: 4px 0 0 18px; padding: 0; }
 .assh-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
 .assh-field label { display: block; font-weight: 600; margin-bottom: 4px; }
 .assh-field input[type="text"], .assh-field input[type="number"], .assh-field select, .assh-field textarea { width: 100%; box-sizing: border-box; }
@@ -158,16 +165,32 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
       <strong>Scoped Docker Capabilities</strong>
       <div class="assh-checks">
         <label><input type="checkbox" id="cap-docker-enabled"> Enable Scoped Docker</label>
-        <label><input type="checkbox" id="cap-docker-ps"> ps (filtered)</label>
+        <label><input type="checkbox" id="cap-docker-ps"> ps / status (filtered)</label>
         <label><input type="checkbox" id="cap-docker-logs"> logs</label>
         <label><input type="checkbox" id="cap-docker-inspect"> inspect (safe fields only)</label>
         <label><input type="checkbox" id="cap-docker-restart"> restart</label>
       </div>
-      <div class="assh-field" style="margin-top:8px;">
-        <label for="cap-docker-containers">Allowed Container Names (one per line or comma-separated)</label>
-        <textarea id="cap-docker-containers" rows="3" class="assh-mono" placeholder="plex&#10;sonarr"></textarea>
-        <div id="assh-detected-containers" style="font-size:12px; margin-top:4px; opacity:0.8;"></div>
+
+      <div class="assh-grid" style="margin-top:10px;">
+        <div class="assh-field">
+          <label for="cap-docker-stacks">Allowed Compose Stacks (exact folder or Compose project ID, one per line)</label>
+          <div class="assh-picker">
+            <div style="font-size:12px; font-weight:600;">Detected Compose Stacks</div>
+            <div id="assh-stack-picker" class="assh-picker-list">Loading...</div>
+          </div>
+          <textarea id="cap-docker-stacks" rows="3" class="assh-mono" style="margin-top:6px;" placeholder="Caddy&#10;Immich&#10;Obsidian-Dropbox-Backup"></textarea>
+        </div>
+
+        <div class="assh-field">
+          <label for="cap-docker-containers">Allowed Standalone Container Names (exact case-sensitive Docker names, one per line)</label>
+          <div class="assh-picker">
+            <div style="font-size:12px; font-weight:600;">Detected Standalone Containers</div>
+            <div id="assh-container-picker" class="assh-picker-list">Loading...</div>
+          </div>
+          <textarea id="cap-docker-containers" rows="3" class="assh-mono" style="margin-top:6px;" placeholder="Plex-Media-Server&#10;Krusader"></textarea>
+        </div>
       </div>
+      <div id="assh-docker-warnings" class="assh-warn-box"></div>
     </div>
 
     <div class="assh-field" style="margin-top:14px;">
@@ -213,6 +236,7 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
   const SERVER_HOST = <?php echo json_encode($serverHost); ?>;
 
   let currentState = { settings: {}, identities: [], status: {} };
+  let dockerDiscovery = { docker_available: false, stacks: [], standalone_containers: [], all_containers: [] };
   let editingUsername = null;
 
   function esc(str) {
@@ -295,8 +319,12 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
     const dk = (id.capabilities && id.capabilities.docker) || {};
     if (dk.enabled) {
       const acts = (dk.actions || []).join(',');
-      const cnt = (dk.allowed_containers || []).length;
-      parts.push('Docker [' + acts + '] (' + cnt + ' containers)');
+      const cCnt = (dk.allowed_containers || []).length;
+      const sCnt = (dk.allowed_stacks || []).length;
+      const targets = [];
+      if (sCnt > 0) targets.push(sCnt + (sCnt === 1 ? ' stack' : ' stacks'));
+      if (cCnt > 0 || sCnt === 0) targets.push(cCnt + (cCnt === 1 ? ' container' : ' containers'));
+      parts.push('Docker [' + acts + '] (' + targets.join(', ') + ')');
     }
     return parts.length ? parts.join(' + ') : 'None (capabilities only)';
   }
@@ -388,14 +416,168 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
     }
   };
 
-  async function loadContainers() {
-    try {
-      const names = await apiGet('list_containers');
-      const el = document.getElementById('assh-detected-containers');
-      if (names && names.length) {
-        el.textContent = 'Detected Docker containers: ' + names.join(', ');
+  function parseNameList(raw) {
+    const seen = new Set();
+    const out = [];
+    String(raw || '').split(/[\n,]+/).forEach(s => {
+      const v = s.trim();
+      if (v && !seen.has(v)) {
+        seen.add(v);
+        out.push(v);
       }
-    } catch (_) {}
+    });
+    return out;
+  }
+
+  function stateBadge(state) {
+    const st = String(state || 'unknown').toLowerCase();
+    if (st === 'running') return '<span class="assh-badge assh-badge-ok">running</span>';
+    if (st === 'partial') return '<span class="assh-badge assh-badge-warn">partial</span>';
+    return '<span class="assh-badge assh-badge-stop">' + esc(st) + '</span>';
+  }
+
+  function renderDockerPickers() {
+    const selectedStacks = new Set(parseNameList(document.getElementById('cap-docker-stacks').value));
+    const selectedContainers = new Set(parseNameList(document.getElementById('cap-docker-containers').value));
+
+    const stackEl = document.getElementById('assh-stack-picker');
+    const stacks = dockerDiscovery.stacks || [];
+    if (stacks.length === 0) {
+      stackEl.innerHTML = '<div style="font-size:12px; opacity:0.75;">No Compose stacks detected.</div>';
+    } else {
+      stackEl.innerHTML = stacks.map(st => {
+        const checked = selectedStacks.has(st.name) ? ' checked' : '';
+        const alias = (st.display_name && st.display_name !== st.name)
+          ? ' <span class="assh-mono" style="opacity:0.8;">(' + esc(st.name) + ')</span>'
+          : '';
+        const cList = (st.containers || []).map(c => c.name + ' [' + c.state + ']').join(', ');
+        const meta = st.container_count > 0
+          ? esc(st.running_count + '/' + st.container_count + ' running: ' + cList)
+          : (st.source === 'compose_manager'
+              ? 'Defined in Compose Manager (currently down — no containers present)'
+              : 'No containers present');
+        return '<label class="assh-picker-item">' +
+          '<input type="checkbox" data-picker="stack" value="' + esc(st.name) + '"' + checked + '>' +
+          '<div><div><strong>' + esc(st.display_name || st.name) + '</strong>' + alias + ' ' + stateBadge(st.state) + '</div>' +
+          '<div class="assh-picker-meta">' + meta + '</div></div>' +
+          '</label>';
+      }).join('');
+    }
+
+    const contEl = document.getElementById('assh-container-picker');
+    const standalone = dockerDiscovery.standalone_containers || [];
+    if (standalone.length === 0) {
+      contEl.innerHTML = '<div style="font-size:12px; opacity:0.75;">No standalone containers detected' +
+        (dockerDiscovery.docker_available ? '.' : ' (Docker unavailable).') + '</div>';
+    } else {
+      contEl.innerHTML = standalone.map(c => {
+        const checked = selectedContainers.has(c.name) ? ' checked' : '';
+        return '<label class="assh-picker-item">' +
+          '<input type="checkbox" data-picker="container" value="' + esc(c.name) + '"' + checked + '>' +
+          '<div><div><span class="assh-mono"><strong>' + esc(c.name) + '</strong></span> ' + stateBadge(c.state) + '</div>' +
+          '<div class="assh-picker-meta">' + esc(c.image || '') + (c.status ? ' — ' + esc(c.status) : '') + '</div></div>' +
+          '</label>';
+      }).join('');
+    }
+
+    updateDockerWarnings();
+  }
+
+  function updateDockerWarnings() {
+    const warnEl = document.getElementById('assh-docker-warnings');
+    const stacks = dockerDiscovery.stacks || [];
+    const allContainers = dockerDiscovery.all_containers || [];
+    if (stacks.length === 0 && allContainers.length === 0 && !dockerDiscovery.docker_available) {
+      warnEl.style.display = 'none';
+      warnEl.innerHTML = '';
+      return;
+    }
+
+    const warnings = [];
+    const exactContainers = new Map(allContainers.map(c => [c.name, c]));
+    const lowerContainers = new Map(allContainers.map(c => [c.name.toLowerCase(), c]));
+    const exactStacks = new Set();
+    const lowerStacks = new Map();
+    stacks.forEach(st => {
+      exactStacks.add(st.name);
+      if (st.project) exactStacks.add(st.project);
+      lowerStacks.set(st.name.toLowerCase(), st);
+      if (st.display_name) lowerStacks.set(st.display_name.toLowerCase(), st);
+      if (st.project) lowerStacks.set(st.project.toLowerCase(), st);
+    });
+
+    parseNameList(document.getElementById('cap-docker-containers').value).forEach(name => {
+      if (exactContainers.has(name)) return;
+      const lower = name.toLowerCase();
+      if (lowerContainers.has(lower)) {
+        const match = lowerContainers.get(lower);
+        const stackHint = match.stack ? ' (in Compose stack "' + match.stack + '")' : '';
+        warnings.push('Container "' + name + '" not found — Docker names are case-sensitive. Did you mean "' + match.name + '"' + stackHint + '?');
+      } else if (lowerStacks.has(lower)) {
+        const st = lowerStacks.get(lower);
+        warnings.push('"' + name + '" matches Compose stack "' + st.name + '", not a container name — select it under Allowed Compose Stacks instead.');
+      } else {
+        warnings.push('Container "' + name + '" not found in local Docker (verify exact case, or confirm whether it is down/on another host).');
+      }
+    });
+
+    parseNameList(document.getElementById('cap-docker-stacks').value).forEach(name => {
+      if (exactStacks.has(name)) return;
+      const lower = name.toLowerCase();
+      if (lowerStacks.has(lower)) {
+        const st = lowerStacks.get(lower);
+        warnings.push('Stack "' + name + '" does not match exact stack ID — did you mean "' + st.name + '"?');
+      } else {
+        warnings.push('Stack "' + name + '" not found in Compose Manager or local Docker.');
+      }
+    });
+
+    if (warnings.length === 0) {
+      warnEl.style.display = 'none';
+      warnEl.innerHTML = '';
+      return;
+    }
+    warnEl.innerHTML = '<strong>Docker allowlist warnings:</strong><ul>' +
+      warnings.map(w => '<li>' + esc(w) + '</li>').join('') +
+      '</ul>';
+    warnEl.style.display = 'block';
+  }
+
+  function toggleNameInTextarea(textareaId, value, checked) {
+    const el = document.getElementById(textareaId);
+    const list = parseNameList(el.value);
+    const next = checked
+      ? (list.includes(value) ? list : list.concat([value]))
+      : list.filter(x => x !== value);
+    el.value = next.join('\n');
+    updateDockerWarnings();
+  }
+
+  document.getElementById('assh-stack-picker').addEventListener('change', function(ev) {
+    const cb = ev.target.closest('input[data-picker="stack"]');
+    if (!cb) return;
+    toggleNameInTextarea('cap-docker-stacks', cb.value, cb.checked);
+  });
+
+  document.getElementById('assh-container-picker').addEventListener('change', function(ev) {
+    const cb = ev.target.closest('input[data-picker="container"]');
+    if (!cb) return;
+    toggleNameInTextarea('cap-docker-containers', cb.value, cb.checked);
+  });
+
+  document.getElementById('cap-docker-stacks').addEventListener('input', renderDockerPickers);
+  document.getElementById('cap-docker-containers').addEventListener('input', renderDockerPickers);
+
+  async function loadDockerDiscovery() {
+    try {
+      const data = await apiGet('discover_docker');
+      if (data && typeof data === 'object') {
+        dockerDiscovery = data;
+      }
+    } catch (_) {
+      dockerDiscovery = { docker_available: false, stacks: [], standalone_containers: [], all_containers: [] };
+    }
+    renderDockerPickers();
   }
 
   window.asshSaveSettings = async function() {
@@ -455,11 +637,12 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
     document.getElementById('id-description').value = '';
     document.getElementById('id-preset').value = 'readonly-diagnostics';
     document.getElementById('id-enabled').checked = true;
+    document.getElementById('cap-docker-stacks').value = '';
     document.getElementById('cap-docker-containers').value = '';
     document.getElementById('id-pubkeys').value = '';
     asshApplyPresetUI();
     document.getElementById('assh-editor').style.display = 'block';
-    loadContainers();
+    loadDockerDiscovery();
   };
 
   window.asshEditIdentity = function(username) {
@@ -489,11 +672,12 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
     document.getElementById('cap-docker-logs').checked = acts.includes('logs');
     document.getElementById('cap-docker-inspect').checked = acts.includes('inspect');
     document.getElementById('cap-docker-restart').checked = acts.includes('restart');
+    document.getElementById('cap-docker-stacks').value = (dk.allowed_stacks || []).join('\n');
     document.getElementById('cap-docker-containers').value = (dk.allowed_containers || []).join('\n');
     document.getElementById('id-pubkeys').value = (id.public_keys || []).join('\n');
 
     document.getElementById('assh-editor').style.display = 'block';
-    loadContainers();
+    loadDockerDiscovery();
   };
 
   window.asshCloseEditor = function() {
@@ -508,8 +692,8 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
       if (document.getElementById('cap-docker-inspect').checked) dockerActions.push('inspect');
       if (document.getElementById('cap-docker-restart').checked) dockerActions.push('restart');
 
-      const containers = document.getElementById('cap-docker-containers').value
-        .split(/[\n,]+/).map(s => s.trim()).filter(Boolean);
+      const stacks = parseNameList(document.getElementById('cap-docker-stacks').value);
+      const containers = parseNameList(document.getElementById('cap-docker-containers').value);
       const pubkeys = document.getElementById('id-pubkeys').value
         .split(/\r?\n/).map(s => s.trim()).filter(Boolean);
 
@@ -531,6 +715,7 @@ $serverHost = preg_replace('/:\d+$/', '', $serverHost);
           docker: {
             enabled: document.getElementById('cap-docker-enabled').checked,
             allowed_containers: containers,
+            allowed_stacks: stacks,
             actions: dockerActions
           }
         }

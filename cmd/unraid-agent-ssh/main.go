@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -176,6 +177,11 @@ func cmdRun(paths config.Paths) (int, error) {
 		Stderr:   os.Stderr,
 	}
 	exitCode, runErr := r.Execute(id, plan)
+	if errors.Is(runErr, runner.ErrAccessDenied) {
+		record(plan.Action, "deny", runErr.Error(), 126)
+		fmt.Fprintf(os.Stderr, "denied: %v\n", runErr)
+		return 126, nil
+	}
 	reason := ""
 	if runErr != nil {
 		reason = runErr.Error()
@@ -282,14 +288,14 @@ func cmdUninstall(paths config.Paths, args []string) (int, error) {
 
 func cmdConfig(paths config.Paths, args []string) (int, error) {
 	if len(args) == 0 {
-		return 2, errors.New("config requires a subcommand: get, save-settings, upsert-identity, delete-identity, toggle-identity")
+		return 2, errors.New("config requires a subcommand: get, discover-docker, save-settings, upsert-identity, delete-identity, toggle-identity")
 	}
 	store := config.NewStore(paths)
 	prov := system.NewProvisioner(paths)
 	sub := args[0]
 	rest := args[1:]
 
-	if sub != "get" {
+	if sub != "get" && sub != "discover-docker" {
 		if err := requireRoot("config " + sub); err != nil {
 			return 1, err
 		}
@@ -312,6 +318,11 @@ func cmdConfig(paths config.Paths, args []string) (int, error) {
 			"identities": ids.Identities,
 			"status":     st,
 		})
+
+	case "discover-docker":
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		defer cancel()
+		return writeJSON(runner.DiscoverDocker(ctx, paths))
 
 	case "save-settings":
 		raw, err := io.ReadAll(io.LimitReader(os.Stdin, 1<<20))

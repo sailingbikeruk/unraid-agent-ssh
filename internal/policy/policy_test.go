@@ -110,6 +110,8 @@ func TestAuthorizeDockerScoped(t *testing.T) {
 	allowed := []string{
 		"docker ps",
 		"docker ps -a --json",
+		"docker status",
+		"docker status --json",
 		"docker logs --tail 100 --timestamps plex",
 		"docker logs --since 1h sonarr",
 		"docker inspect plex",
@@ -132,6 +134,7 @@ func TestAuthorizeDockerScoped(t *testing.T) {
 	}
 
 	denied := []string{
+		"docker status --all",
 		"docker logs -f plex",
 		"docker logs nginx",
 		"docker inspect nginx",
@@ -146,5 +149,38 @@ func TestAuthorizeDockerScoped(t *testing.T) {
 		if _, err := Authorize(id, settings, cmd); err == nil {
 			t.Errorf("expected %q to be denied for docker-scoped identity", cmd)
 		}
+	}
+}
+
+func TestAuthorizeDockerStackScoped(t *testing.T) {
+	id := dockerIdentity()
+	id.Capabilities.Docker.AllowedContainers = []string{"plex"}
+	id.Capabilities.Docker.AllowedStacks = []string{"Obsidian-Dropbox-Backup"}
+	settings := config.DefaultSettings()
+
+	// Directly allowlisted container does not require runtime stack check.
+	plan, err := Authorize(id, settings, "docker inspect plex")
+	if err != nil {
+		t.Fatalf("expected plex inspect to succeed: %v", err)
+	}
+	if plan.RequireStackCheck {
+		t.Fatal("expected directly allowlisted container to skip runtime stack check")
+	}
+
+	// Other valid container name requires runtime stack verification in runner.
+	for _, cmd := range []string{"docker inspect backrest", "docker logs --tail 50 backrest", "docker restart backrest"} {
+		plan, err := Authorize(id, settings, cmd)
+		if err != nil {
+			t.Fatalf("expected %q to defer to stack check, got error: %v", cmd, err)
+		}
+		if !plan.RequireStackCheck {
+			t.Errorf("expected %q to set RequireStackCheck=true", cmd)
+		}
+	}
+
+	// docker status requires ps action.
+	id.Capabilities.Docker.Actions = []string{"inspect"}
+	if _, err := Authorize(id, settings, "docker status"); err == nil {
+		t.Fatal("expected docker status to be denied when ps action is not granted")
 	}
 }

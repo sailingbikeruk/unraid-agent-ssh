@@ -18,28 +18,30 @@ const (
 // Defaults follow Unraid flash/RAM conventions and can be overridden via
 // environment variables for local or container-based testing.
 type Paths struct {
-	ConfigDir      string
-	RuntimeDir     string
-	EtcDir         string
-	SudoersFile    string
-	AuditLogFile   string
-	EmhttpStateDir string
-	SyslogFile     string
-	BinaryPath     string
-	DaemonBinary   string
+	ConfigDir          string
+	RuntimeDir         string
+	EtcDir             string
+	SudoersFile        string
+	AuditLogFile       string
+	EmhttpStateDir     string
+	SyslogFile         string
+	ComposeProjectsDir string
+	BinaryPath         string
+	DaemonBinary       string
 }
 
 func DefaultPaths() Paths {
 	return Paths{
-		ConfigDir:      envOr("UNRAID_AGENT_SSH_CONFIG_DIR", "/boot/config/plugins/"+PluginName),
-		RuntimeDir:     envOr("UNRAID_AGENT_SSH_RUNTIME_DIR", "/run/"+PluginName),
-		EtcDir:         envOr("UNRAID_AGENT_SSH_ETC_DIR", "/etc/"+PluginName),
-		SudoersFile:    envOr("UNRAID_AGENT_SSH_SUDOERS_FILE", "/etc/sudoers.d/"+PluginName),
-		AuditLogFile:   envOr("UNRAID_AGENT_SSH_AUDIT_LOG", "/var/log/"+PluginName+"/audit.log"),
-		EmhttpStateDir: envOr("UNRAID_AGENT_SSH_EMHTTP_DIR", "/var/local/emhttp"),
-		SyslogFile:     envOr("UNRAID_AGENT_SSH_SYSLOG_FILE", "/var/log/syslog"),
-		BinaryPath:     envOr("UNRAID_AGENT_SSH_BINARY", "/usr/local/sbin/"+PluginName),
-		DaemonBinary:   envOr("UNRAID_AGENT_SSH_DAEMON_BINARY", "/usr/local/libexec/"+PluginName+"/"+DaemonName),
+		ConfigDir:          envOr("UNRAID_AGENT_SSH_CONFIG_DIR", "/boot/config/plugins/"+PluginName),
+		RuntimeDir:         envOr("UNRAID_AGENT_SSH_RUNTIME_DIR", "/run/"+PluginName),
+		EtcDir:             envOr("UNRAID_AGENT_SSH_ETC_DIR", "/etc/"+PluginName),
+		SudoersFile:        envOr("UNRAID_AGENT_SSH_SUDOERS_FILE", "/etc/sudoers.d/"+PluginName),
+		AuditLogFile:       envOr("UNRAID_AGENT_SSH_AUDIT_LOG", "/var/log/"+PluginName+"/audit.log"),
+		EmhttpStateDir:     envOr("UNRAID_AGENT_SSH_EMHTTP_DIR", "/var/local/emhttp"),
+		SyslogFile:         envOr("UNRAID_AGENT_SSH_SYSLOG_FILE", "/var/log/syslog"),
+		ComposeProjectsDir: envOr("UNRAID_AGENT_SSH_COMPOSE_DIR", "/boot/config/plugins/compose.manager/projects"),
+		BinaryPath:         envOr("UNRAID_AGENT_SSH_BINARY", "/usr/local/sbin/"+PluginName),
+		DaemonBinary:       envOr("UNRAID_AGENT_SSH_DAEMON_BINARY", "/usr/local/libexec/"+PluginName+"/"+DaemonName),
 	}
 }
 

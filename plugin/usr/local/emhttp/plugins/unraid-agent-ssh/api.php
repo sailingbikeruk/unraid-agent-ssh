@@ -155,6 +155,22 @@ if ($method === 'GET') {
             $data = json_decode($res['stdout'], true);
             json_response(200, ['ok' => true, 'data' => is_array($data) ? $data : []]);
 
+        case 'discover_docker':
+            $res = run_binary([AGENT_SSH_BIN, 'config', 'discover-docker']);
+            if ($res['code'] !== 0) {
+                json_response(200, [
+                    'ok' => true,
+                    'data' => [
+                        'docker_available' => false,
+                        'stacks' => [],
+                        'standalone_containers' => [],
+                        'all_containers' => [],
+                    ],
+                ]);
+            }
+            $data = json_decode($res['stdout'], true);
+            json_response(200, ['ok' => true, 'data' => is_array($data) ? $data : []]);
+
         case 'list_containers':
             $dockerBin = '/usr/bin/docker';
             if (!is_executable($dockerBin)) {

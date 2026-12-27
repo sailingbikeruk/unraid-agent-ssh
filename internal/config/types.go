@@ -31,10 +31,11 @@ type DiagnosticsCap struct {
 	Syslog  bool `json:"syslog"`
 }
 
-// DockerCap controls container-allowlisted Docker commands.
+// DockerCap controls container- and Compose-stack-allowlisted Docker commands.
 type DockerCap struct {
 	Enabled           bool     `json:"enabled"`
 	AllowedContainers []string `json:"allowed_containers"`
+	AllowedStacks     []string `json:"allowed_stacks,omitempty"`
 	Actions           []string `json:"actions"`
 }
 
@@ -91,6 +92,7 @@ func ApplyPreset(preset string, containers []string) Capabilities {
 			Docker: DockerCap{
 				Enabled:           false,
 				AllowedContainers: []string{},
+				AllowedStacks:     []string{},
 				Actions:           []string{},
 			},
 		}
@@ -100,6 +102,7 @@ func ApplyPreset(preset string, containers []string) Capabilities {
 			Docker: DockerCap{
 				Enabled:           true,
 				AllowedContainers: cleanContainers,
+				AllowedStacks:     []string{},
 				Actions:           []string{"ps", "logs", "inspect", "restart"},
 			},
 		}
@@ -116,6 +119,7 @@ func ApplyPreset(preset string, containers []string) Capabilities {
 			Docker: DockerCap{
 				Enabled:           true,
 				AllowedContainers: cleanContainers,
+				AllowedStacks:     []string{},
 				Actions:           []string{"ps", "logs", "inspect", "restart"},
 			},
 		}
@@ -123,6 +127,7 @@ func ApplyPreset(preset string, containers []string) Capabilities {
 		return Capabilities{
 			Docker: DockerCap{
 				AllowedContainers: cleanContainers,
+				AllowedStacks:     []string{},
 				Actions:           []string{},
 			},
 		}

@@ -14,6 +14,7 @@ import (
 var (
 	UsernameRegex      = regexp.MustCompile(`^agent-[a-z0-9_-]{1,20}$`)
 	ContainerNameRegex = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
+	StackNameRegex     = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,127}$`)
 	AllowedDockerActs  = []string{"ps", "logs", "inspect", "restart"}
 	AllowedKeyTypes    = map[string]bool{
 		"ssh-ed25519":                        true,
@@ -57,6 +58,13 @@ func ValidateUsername(username string) error {
 func ValidateContainerName(name string) error {
 	if !ContainerNameRegex.MatchString(name) {
 		return fmt.Errorf("invalid container name %q", name)
+	}
+	return nil
+}
+
+func ValidateStackName(name string) error {
+	if strings.Contains(name, "..") || !StackNameRegex.MatchString(name) {
+		return fmt.Errorf("invalid stack name %q", name)
 	}
 	return nil
 }
@@ -200,6 +208,23 @@ func ValidateIdentity(id *Identity) error {
 		}
 	}
 	id.Capabilities.Docker.AllowedContainers = cleanContainers
+
+	cleanStacks := make([]string, 0, len(id.Capabilities.Docker.AllowedStacks))
+	seenStacks := make(map[string]bool)
+	for _, s := range id.Capabilities.Docker.AllowedStacks {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		if err := ValidateStackName(s); err != nil {
+			return err
+		}
+		if !seenStacks[s] {
+			seenStacks[s] = true
+			cleanStacks = append(cleanStacks, s)
+		}
+	}
+	id.Capabilities.Docker.AllowedStacks = cleanStacks
 
 	cleanActions := make([]string, 0, len(id.Capabilities.Docker.Actions))
 	seenActions := make(map[string]bool)
