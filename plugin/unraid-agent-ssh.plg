@@ -15,6 +15,11 @@
 <PLUGIN name="&name;" author="&author;" version="&version;" launch="&launch;" pluginURL="&pluginURL;" min="6.12.0" icon="key" support="https://forums.unraid.net/topic/201664-plugin-agent-ssh-persistent-multi-identity-non-root-ssh-for-ai-agents-automation/">
 
 <CHANGES>
+### 2026.12.27
+- Docker Compose stacks: add `allowed_stacks` allowlisting matching Unraid Compose Manager project folders (`com.docker.compose.project.working_dir`) or `com.docker.compose.project` labels, with fail-closed runtime stack verification and audit logging for `logs`, `inspect`, and `restart`.
+- Agent Docker reporting: add `docker status [--json]` for structured health reporting across allowlisted stacks and containers (`running`, `partial`, `stopped`, `down`, `not_found`), enrich `docker ps -a` with a `STACK` column and explicit `down`/`not_found` rows, and switch to a narrow Docker format to prevent 64 KiB scanner truncation.
+- WebGUI: add clickable Compose stack and standalone container pickers (including currently `down` Compose Manager stacks) plus live inline warnings for case mismatches or stack names entered as containers.
+
 ### 2026.12.24
 - Compatibility: run the secondary SSH daemon from a staged copy named `agent-ssh-d` with `daemon.conf`/`daemon.pid` so Unraid's `/etc/rc.d/rc.sshd` process checks (`pidof`/`pgrep`) never mistake the plugin daemon for native port-22 `sshd` and refuse to restart native SSH.
 - Upgrade: cleanly stop and remove legacy `sshd.pid`/`sshd_config` runtime files during `apply` without touching native `/var/run/sshd.pid`.
